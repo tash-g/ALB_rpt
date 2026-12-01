@@ -996,8 +996,7 @@ by_behaviour %>%
     overall_median = median(med_h2, na.rm = TRUE),
     min_median     = min(med_h2, na.rm = TRUE),
     max_median     = max(med_h2, na.rm = TRUE),
-    .groups = "drop"
-  )
+    .groups = "drop")
 
 ```
 
@@ -1126,11 +1125,11 @@ kable(heritability_table, format = "html") %>%
 ```
 
 
-# Overall repeatability table
+# Overall repeatability & heritability table
 
-## Table S9: Repeatabilities summary
+## Table S9: Repeatabilities & heritabilities summary
 
-```{r tables9_rpt_overall}
+```{r combine_repeatabilities}
 
 # Effort ====
 
@@ -1239,10 +1238,7 @@ preference_rpt.summary <- rbind(bbal_birdis_condR_results,
                    bbal_ker_condR_results %>% arrange(env), 
                    waal_birdis_condR_results, 
                    waal_cro_condR_results) %>%
-  mutate(med_rpt = ifelse(env == "chl" | env == "sst" | env == "bathy", 
-                          med_rpt / 100,
-                          med_rpt),
-         spec_col = paste0(species, " ", colony),
+  mutate(spec_col = paste0(species, " ", colony),
          med_rpt = ifelse(is.na(med_rpt), R2, med_rpt),
          level = tolower(level),
          env = recode(env,
@@ -1266,25 +1262,62 @@ preference_rpt.summary <- rbind(bbal_birdis_condR_results,
   relocate(spec_col, behaviour, rpt_across, rpt_within)
 
 # Bind all repeatability values
+rpt_all.summary <- rbind(effort_rpt.summary,
+                         bearings_rpt.summary,
+                         used_rpt.summary,
+                         preference_rpt.summary) 
 
+```
+
+```{r combine_rpt_with_h2}
+
+#rpt_all.summary
+
+load("Outputs/Posteriors/heritability_posteriors_all.RData")
+
+h2_all.summary <- posteriors_all %>%
+  select(c(spec_col, h2, R_across_anim, prop_add, behaviour)) %>%
+  pivot_longer(cols = c(h2, R_across_anim, prop_add),
+               names_to = "value_name",
+               values_to = "quantity") %>%
+  group_by(spec_col, value_name, behaviour) %>%
+  summarise(
+    median_val = median(quantity, na.rm = TRUE),
+    lower_ci = quantile(quantity, 0.025, na.rm = TRUE),
+    upper_ci = quantile(quantity, 0.975, na.rm = TRUE) ) %>%
+  mutate(
+    formatted = paste0(
+      format_numbers(median_val), " [",
+      format_numbers(lower_ci), ", ",
+      format_numbers(upper_ci), "]")) %>%
+  select(spec_col, behaviour, value_name, formatted) %>%
+  pivot_wider(
+    names_from = value_name,
+    values_from = formatted  ) %>%
+  rename(rpt_across_anim = R_across_anim)
+
+
+# Combine the dataframes
 behaviour_order <- c("Flight time", "Landings per day", "Rest time", "Trip duration",
                      "Foraging bearing",
                      "Bathymetry used", "Chlorophyll-a used", "SST used",
                      "Bathymetry preference", "Chlorophyll-a preference", "SST preference", "Near shelf break preference",
                      "On shelf preference", "Off shelf preference")
 
-rpt_all.summary <- rbind(effort_rpt.summary,
-                         bearings_rpt.summary,
-                         used_rpt.summary,
-                         preference_rpt.summary) %>%
+
+rpt_h2_all.summary <- merge(rpt_all.summary, h2_all.summary, by = c("spec_col", "behaviour")) %>%
+  select(-rpt_within) %>%
   mutate(behaviour = factor(behaviour, levels = behaviour_order)) %>%
   arrange(spec_col, behaviour)
 
+
+
 ```
 
-```{r tableS9_all_rpt}
 
-kable(rpt_all.summary, format = "html") %>%
+```{r tableS9_all_rpt_h2}
+
+kable(rpt_h2_all.summary, format = "html") %>%
   collapse_rows(columns = 1) %>%
   kable_classic(font_size = 12)
 
