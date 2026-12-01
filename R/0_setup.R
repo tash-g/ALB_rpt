@@ -1,11 +1,11 @@
 
 # Create required directories if they don't already exist ----
 required_dirs <- c(
-  "Output",
-  "Output/Figures",
-  "Output/Models",
-  "Output/Plots",
-  "Output/Posteriors",
+  "Outputs",
+  "Outputs/Figures",
+  "Outputs/Models",
+  "Outputs/Plots",
+  "Outputs/Posteriors",
   "Data",
   "Data/Intermediate",
   "Data/Temporary"
