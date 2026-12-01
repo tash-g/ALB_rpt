@@ -67,7 +67,7 @@ col_within <- "#0b3860"
 # Heritability priors
 priors_animal <- c(
   prior(normal(0, 1), class = "Intercept"),
-  prior(exponential(1), class = "sd", group = "ring_pe"), 
+ # prior(exponential(1), class = "sd", group = "ring_pe"), 
   prior(exponential(1), class = "sd", group = "animal"),
   prior(exponential(1), class = "sigma") )
 
