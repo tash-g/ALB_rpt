@@ -43,7 +43,7 @@ packages <- c("dplyr", "magrittr", "ggplot2", "ggridges", "MasterBayes", "mvtnor
 invisible(lapply(packages, library, character.only = TRUE))
 
 # Set colours
-col_effort <- "#1b9e77"
+col_activity <- "#1b9e77"
 col_bearing <- "#aaf0db"
 col_slope <- "#0d4e3a"
 col_used <- "#3cddac"
@@ -97,8 +97,7 @@ save(table_s2, file = "Outputs/Posteriors/table_s2_data.RData")
 
 ```{r power_analysis}
 
-
-## Fix some dam/sire encoding
+## Fix some dam/sire encoding (ALREADY DONE - KEPT HERE FOR POSTERITY)
 # pedigree.df$sire[pedigree.df$sire == "0"] <- NA
 # 
 # pedigree.df$sire[pedigree.df$id == "1271009"] <- "1318880"
@@ -116,8 +115,6 @@ save(table_s2, file = "Outputs/Posteriors/table_s2_data.RData")
 # pedigree.df$sire[pedigree.df$id == "5144330"] <- "5093486"
 # pedigree.df$dam[pedigree.df$id == "5144330"] <- "5097831"
 
-
-# CHANGE THIS BIT TO CYCLE THROUGH EACH COLONY #
 
 # Load behaviour data
 load("Data/Processed/behavioural_repeatability_data.RData") 
@@ -237,12 +234,12 @@ for (i in 1:length(spec_col)) {
 
 ```{r combine_posteriors}
 
-# Foraging effort ====
+# Foraging activity ====
 
-posteriors_effort <- loadRData("Outputs/Posteriors/behaviour_heritability_posteriors.RData")
+posteriors_activity <- loadRData("Outputs/Posteriors/behaviour_heritability_posteriors.RData")
 
 ## Recode behaviour & spec col
-posteriors_effort %<>%
+posteriors_activity %<>%
   mutate(behaviour = recode(behaviour,
                             "duration.hrs" = "Trip duration",
                             "landings_per_day" = "Landings per day",
@@ -281,37 +278,44 @@ posteriors_slopes <- rbind(bbal_birdis.slopes, waal_birdis.slopes, waal_cro.slop
 
 
 
-# Bind the behaviours into one plot ====
+# Bind the behaviours into one dataframe ====
 
-posteriors_effort %<>%
-  select(c(spec_col, h2_post, behaviour)) %>%
-  rename(h2 = h2_post) %>%
-  mutate(group = "effort")
+posteriors_activity %<>%
+  rename(R_across_anim = R_across) %>%
+  select(c(spec_col, h2, R_across_anim, prop_add, behaviour)) %>%
+  mutate(group = "activity")
 
 posteriors_bearings %<>%
-  select(c(spec_col, h2)) %>%
+  rename(R_across_anim = R_across) %>%
+  select(c(spec_col, h2, R_across_anim, prop_add)) %>%
   mutate(behaviour = "Foraging bearing",
          group = "bearings")
 
-posteriors_slopes %<>%
-  rename(behaviour = env) %>%
-  mutate(behaviour = paste0(behaviour, " preference"),
-         group = "slopes") %>%
-  relocate(c(spec_col, h2), .before = behaviour) %>%
-  mutate(behaviour = factor(
-    behaviour,
-    levels = rev(c("Bathymetry preference", "Chlorophyll preference", "SST preference"))))
-
 posteriors_used %<>%
-  rename(behaviour = env) %>%
+  rename(behaviour = env,
+         prop_add = h2) %>%
   mutate(behaviour = paste0(behaviour, " used"),
-         group = "used") %>%
-  relocate(c(spec_col, h2), .before = behaviour) %>%
+         group = "used",
+         R_across_anim = NA,
+         h2 = NA) %>%
+  relocate(c(spec_col, h2, R_across_anim, prop_add, behaviour, group)) %>%
   mutate(behaviour = factor(
     behaviour,
     levels = rev(c("Bathymetry used", "Chlorophyll used", "SST used"))))
 
-posteriors_all <- rbind(posteriors_effort, posteriors_bearings, posteriors_used, posteriors_slopes) 
+posteriors_slopes %<>%
+  rename(behaviour = env,
+         prop_add = h2) %>%
+  mutate(behaviour = paste0(behaviour, " preference"),
+         group = "slopes",
+         R_across_anim = NA,
+         h2 = NA) %>%
+  relocate(c(spec_col, h2, R_across_anim, prop_add, behaviour, group)) %>%
+  mutate(behaviour = factor(
+    behaviour,
+    levels = rev(c("Bathymetry preference", "Chlorophyll preference", "SST preference"))))
+
+posteriors_all <- rbind(posteriors_activity, posteriors_bearings, posteriors_used, posteriors_slopes) 
 
 # Change ordering for plot/table
 posteriors_all %<>%
