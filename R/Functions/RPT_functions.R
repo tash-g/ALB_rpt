@@ -159,39 +159,45 @@ bootstrap_condR <- function(model, env_name, levelX, n_sim, envX, speciesX) {
 # spec_col = "bbal_birdis"
 # meta_df = pnts_meta
 
-extract_habitat_slopes <- function(env_vars, spec_col, meta_df) {
+extract_habitat_slopes <- function(env_vars, spec_col) {#, meta_df) {
   
-  # Map over the environmental variables to create a list of dataframes
-  slopes_list <- lapply(env_vars, function(env) {
-    
-    # Load model
-    file_path <- paste0("Data_outputs/", spec_col, "_glmm_within_", env, ".RData")
-    load(file_path)
-    
-    # Extract the model object 
-    obj_name <- paste0(spec_col, "_glmm.within_", env)
-    my_mod <- get(obj_name)
-    
-    # Ger random slopes
-    slopes <- ranef(my_mod)$cond$tripID
-    
-    # Make the dataframe
-    df <- data.frame(
-      tripID = rownames(slopes),
-      slope = slopes[, 2],
-      env = env) %>%
-      left_join(meta_df, by = "tripID") %>%
-      separate(tripID, into = c("ring", "season", "tripID"), sep = "_", remove = FALSE) %>%
-      relocate(ring, season, tripID, phase, env, slope)
-    
-    return(df)
-  })
+  bind_rows(lapply(env_vars, function(env) {
+    load(paste0("Outputs/Models/", spec_col, "_glmm_between_", env, ".RData"))
+    my_mod <- get(paste0(spec_col, "_glmm.between_", env))
+    slopes <- ranef(my_mod)$cond$ID
+    data.frame(ring = rownames(slopes), slope = slopes[, 2], env = env)
+    }))
   
-  # Combine everything
-  final_df <- bind_rows(slopes_list)
-  return(final_df)
+  # # Map over the environmental variables to create a list of dataframes
+  # slopes_list <- lapply(env_vars, function(env) {
+  #   
+  #   # Load model
+  #   file_path <- paste0("Outputs/", spec_col, "_glmm_within_", env, ".RData")
+  #   load(file_path)
+  #   
+  #   # Extract the model object 
+  #   obj_name <- paste0(spec_col, "_glmm.within_", env)
+  #   my_mod <- get(obj_name)
+  #   
+  #   # Ger random slopes
+  #   slopes <- ranef(my_mod)$cond$tripID
+  #   
+  #   # Make the dataframe
+  #   df <- data.frame(
+  #     tripID = rownames(slopes),
+  #     slope = slopes[, 2],
+  #     env = env) %>%
+  #     left_join(meta_df, by = "tripID") %>%
+  #     separate(tripID, into = c("ring", "season", "tripID"), sep = "_", remove = FALSE) %>%
+  #     relocate(ring, season, tripID, phase, env, slope)
+  #   
+  #   return(df)
+  # })
+  # 
+  # # Combine everything
+  # final_df <- bind_rows(slopes_list)
+  # return(final_df)
 }
-
 
 
 # model = mod_within
@@ -355,7 +361,6 @@ model_habitat_use <- function(data, env_vars, speciesX, colonyX, nsim = 100, mod
 }
 
 
-
 prep_used_data <- function(data, thin_hours) {
   data %>%
     filter(used == 1) %>%
@@ -503,8 +508,11 @@ extractVar <- function(model_draws, param_name) {
 
 fit_habitat_heritability_model <- function(type, env_name, data, Amat, priors, output_path) {
   
+  resp <- paste0(env_name, "_", type)
+  data[[resp]] <- as.numeric(scale(data[[resp]]))   # z-score, so the same prior is equally weak for every variable
+  
   # Construct the formula
-  formula_str <- paste0(env_name, "_", type," ~ 1 + (1 | ring_pe) + (1 | gr(animal, cov = Amat))")
+  formula_str <- paste0(resp, " ~ 1 + (1 | gr(animal, cov = Amat))")
   model_formula <- as.formula(formula_str)
   
   message("Fitting model for: ", env_name, "...")
@@ -551,38 +559,69 @@ get_ancestors <- function(ids, pedigree) {
 
 get_h2 <- function(model) {
   
-  v_animal <- (VarCorr(model, summary = FALSE)$animal$sd)^2
-  v_pe <- (VarCorr(model, summary = FALSE)$ring_pe$sd)^2
-  v_r <- (VarCorr(model, summary = FALSE)$residual$sd)^2
+  v_animal <- VarCorr(model, summary = FALSE)$animal$sd[, 1]^2
+  v_r      <- VarCorr(model, summary = FALSE)$residual$sd[, 1]^2
+  v_animal / (v_animal + v_r)
   
-  h2_est <- v_animal[, 1] / (v_animal[, 1] + v_pe[, 1] + v_r[, 1])
-  
-  return(h2_est)
+  # v_animal <- (VarCorr(model, summary = FALSE)$animal$sd)^2
+  # v_pe <- (VarCorr(model, summary = FALSE)$ring_pe$sd)^2
+  # v_r <- (VarCorr(model, summary = FALSE)$residual$sd)^2
+  # 
+  # h2_est <- v_animal[, 1] / (v_animal[, 1] + v_pe[, 1] + v_r[, 1])
+  # 
+  # return(h2_est)
   
 }
 
 
 prep_used_heritability_data <- function(ranef_data, pedigree_data) {
   
-  # Get one row per trip, with columns for each env estimate
-  wide_data <- ranef_data %>%
-    filter(group == "tripID") %>%
-    separate(level, into = c("ring", "season", "trip"), extra = "drop") %>%
-    select(ring, season, trip, estimate, env) %>%
-    pivot_wider(
-      names_from = env, 
-      values_from = estimate,
-      names_glue = "{env}_estimate") %>%
-    mutate(ring_pe = ring, animal = ring)
+  # Get one row per ring, with columns for each env estimate
+  if(ranef_data$species[1] == "WAAL" & ranef_data$colony[1] == "Bird Island") {
+    
+    ranef_data.wide <- ranef_data %>%
+      filter(group == "ID_season") %>%
+      separate(level, into = c("ring", "season")) %>%
+      select(ring, season, env, estimate) %>%
+      pivot_wider(id_cols = c(ring, season),
+                  names_from = env, values_from = estimate,
+                  names_glue = "{env}_estimate") %>%
+      mutate(animal = ring, ring_pe = ring)
+    
+  } else {
   
-  # Clean Pedigree
-  ped <- pedigree_data %>%
-    mutate(across(c(id, dam, sire), as.character))
+    ranef_data.wide <- ranef_data %>%
+      filter(group == "ID") %>%
+      transmute(ring = level, env, estimate) %>%
+      pivot_wider(names_from = env, values_from = estimate,
+                  names_glue = "{env}_estimate") %>%
+      mutate(animal = ring)
   
-  # Create Amat
-  Amat <- make_Amat(wide_data, ped)
+  }
   
-  return(list(data = wide_data, Amat = Amat))
+  ped  <- pedigree_data %>% mutate(across(c(id, dam, sire), as.character))
+  Amat <- make_Amat(ranef_data.wide, ped)
+  list(data = ranef_data.wide, Amat = Amat)
+  
+  # # Get one row per trip, with columns for each env estimate
+  # wide_data <- ranef_data %>%
+  #   filter(group == "tripID") %>%
+  #   separate(level, into = c("ring", "season", "trip"), extra = "drop") %>%
+  #   select(ring, season, trip, estimate, env) %>%
+  #   pivot_wider(
+  #     names_from = env, 
+  #     values_from = estimate,
+  #     names_glue = "{env}_estimate") %>%
+  #   mutate(ring_pe = ring, animal = ring)
+  # 
+  # # Clean Pedigree
+  # ped <- pedigree_data %>%
+  #   mutate(across(c(id, dam, sire), as.character))
+  # 
+  # # Create Amat
+  # Amat <- make_Amat(wide_data, ped)
+  # 
+  # return(list(data = wide_data, Amat = Amat))
 }
 
 
@@ -590,26 +629,33 @@ prep_used_heritability_data <- function(ranef_data, pedigree_data) {
 prep_slope_heritability_data <- function(slope_data, pedigree_data) {
   
   wide_data <- slope_data %>%
-    pivot_wider(
-      names_from = env, 
-      values_from = slope,
-      names_glue = "{env}_slope") %>%
-    mutate(ring_pe = ring, animal = ring)
+    pivot_wider(id_cols = ring, names_from = env, values_from = slope,
+                names_glue = "{env}_slope") %>%
+    mutate(animal = ring)
+  ped  <- pedigree_data %>% mutate(across(c(id, dam, sire), as.character))
+  list(data = wide_data, Amat = make_Amat(wide_data, ped))
   
-  # Filter for Repeatability
-  wide_data <- wide_data %>% 
-    group_by(ring) %>% 
-    filter(n_distinct(tripID) > 1) %>% 
-    ungroup()
-  
-  # Clean Pedigree
-  ped <- pedigree_data %>%
-    mutate(across(c(id, dam, sire), as.character))
-  
-  # Create Amat
-  Amat <- make_Amat(wide_data, ped)
-  
-  return(list(data = wide_data, Amat = Amat))
+  # wide_data <- slope_data %>%
+  #   pivot_wider(
+  #     names_from = env, 
+  #     values_from = slope,
+  #     names_glue = "{env}_slope") %>%
+  #   mutate(ring_pe = ring, animal = ring)
+  # 
+  # # Filter for Repeatability
+  # wide_data <- wide_data %>% 
+  #   group_by(ring) %>% 
+  #   filter(n_distinct(tripID) > 1) %>% 
+  #   ungroup()
+  # 
+  # # Clean Pedigree
+  # ped <- pedigree_data %>%
+  #   mutate(across(c(id, dam, sire), as.character))
+  # 
+  # # Create Amat
+  # Amat <- make_Amat(wide_data, ped)
+  # 
+  # return(list(data = wide_data, Amat = Amat))
 }
 
 
@@ -693,6 +739,7 @@ simulate_pheno <- function(ped, VA, VE) {
   
   data.frame(animal = ped$animal, trait_1 = pheno)
 }
+
 
 
 # * MODEL DIAGNOSES * -----------------------------------------------------
