@@ -317,38 +317,38 @@ for (i in 1:length(spec_col)) {
   # Load the pedigree info
   pedigree.df <- read.csv(paste0("Data/Raw/", my_species, "_", my_colony, "_pedigree.csv"))[,1:3] #Data/Raw/
   pedigree.df[,c(1:3)] <- lapply(pedigree.df[,c(1:3)], as.character)
-  
+
   ## Create the genetic matrix
   Amat <- make_Amat(mod_data, pedigree.df)
-  
+
   # Fit the models
-  posteriors_list <- list()
+   posteriors_list <- list()
   
   for (c in 1:length(cov)) {
     
-    print(paste0(format(Sys.time(), "%Y-%m-%d %H:%M"), " Processing covariate ", c, " of ", length(cov), ": ", cov[c]))
-    
+     print(paste0(format(Sys.time(), "%Y-%m-%d %H:%M"), " Processing covariate ", c, " of ", length(cov), ": ", cov[c]))
+
     if(grepl("landings", cov[c])) { cov_value <- paste0(cov[c], "_scaled") } else {
          cov_value <- paste0(cov[c], "_log_scaled") }
-    
+
     formula <- paste0(cov_value, " ~ 1 + phase + (1 | season) + (1 | ring_pe) + (1 | ring_season) + (1 | gr(animal, cov = Amat))")
 
     # Scale and log the covariate
-    
-    if(grepl("landings", cov[c])) { 
-      
+
+    if(grepl("landings", cov[c])) {
+
       scaled_col <- paste0(cov[c], "_scaled")
       mod_data[[scaled_col]] <- scale(mod_data[[cov[c]]])
-      
+
     } else {
-         
+
       log_col <- paste0(cov[c], "_log")
       scaled_col <- paste0(cov[c], "_log_scaled")
 
       mod_data[[log_col]] <- log(mod_data[[cov[c]]])
       mod_data[[scaled_col]] <- scale(mod_data[[log_col]])[,1]
     }
-    
+
     # Fit the model
     mod_brm <- brm(
       formula = formula,
@@ -358,7 +358,7 @@ for (i in 1:length(spec_col)) {
       data2 = list(Amat = Amat),
       chains = 4, cores = 4, iter = 8000, warmup = 4000,
       control = list(max_treedepth = 15, adapt_delta = 0.99))
-    
+
     ## Get posteriors 
     posterior <- as_draws_df(mod_brm)
     var_season  <- posterior$sd_season__Intercept^2
@@ -367,13 +367,17 @@ for (i in 1:length(spec_col)) {
     var_animal  <- posterior$sd_animal__Intercept^2
     var_resid   <- posterior$sigma^2
     
-    h2_post <- var_animal / (var_animal + var_season + var_ring_pe + var_ring_season + var_resid)
-    
-    posterior.df <- data.frame(cbind(var_animal, var_season, var_resid, h2_post),
+    var_total <- var_animal + var_season + var_ring_pe + var_ring_season + var_resid
+    h2 <- var_animal / var_total
+    R_across = (var_animal + var_ring_pe) / var_total
+    prop_add = var_animal / (var_animal + var_ring_pe)
+  
+    posteriors_list[[c]] <- data.frame(cbind(h2,
+                                     R_across,
+                                     prop_add),
                                behaviour = cov[c])
     
-    posteriors_list[[c]] <- posterior.df
-   
+    
     # Output model
     save(mod_brm, file = paste0("Outputs/Models/",
                                 my_species, "_", my_colony,
