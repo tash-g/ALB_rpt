@@ -168,7 +168,6 @@ ggplot(bearings.df, aes(x = bearing_360)) +
         axis.ticks.y = element_line(color = "black"))
 
 
-  
 ```
 
 ### Estimate repeatability
@@ -258,6 +257,7 @@ save(bearing_posteriors.df, file = "Outputs/Posteriors/bearing_repeatability_pos
 
 ```{r bearings_heritability}
 
+load("Data/Processed/bearings_data.RData")
 load("Outputs/Posteriors/bearing_repeatability_posteriors.RData")
 
 ## Get trip ID
@@ -265,7 +265,7 @@ bearings.df %<>%
   separate(boutID, into = c("season", "trip1", "trip2"), sep = "_") %>%
   mutate(tripID = paste0(ring, "_", season, "_", trip1, trip2)) %>%
   ungroup() %>%
-  select(-c(ID, trip1, trip2))
+  select(-c(trip1, trip2))
 
 ## Set weakly informative priors
 bearing_priors <- c(
@@ -325,26 +325,32 @@ for (i in 1:length(spec_col)) {
   #plot(brm_bearing_heritability)  
   save(brm_bearing_heritability, file = paste0("Outputs/Models/", spec_col[i], "_bearing_heritability.RData"))
  
+  my_species <- strsplit(spec_col[i], "_")[[1]][1]
+  my_colony <- strsplit(spec_col[i], "_")[[1]][2]
+  load(paste0("Outputs/Models/", spec_col[i], "_bearing_heritability.RData"))
+  
   # Calculate h2 ====
   draws <- as_draws_df(brm_bearing_heritability)
   
   ## Get variance components
-  VA <- extractVar(draws, "animal")
-  Vring <- extractVar(draws, "ring")
-  if(spec_col[i] != "waal_birdis") { VringSeason <- extractVar(draws, "ringSeason") }
-  Vseason <- extractVar(draws, "season")
-  VR <- draws$sigma_cosb^2 + draws$sigma_sinb^2
+  var_animal <- extractVar(draws, "animal")
+  var_ring_pe <- extractVar(draws, "ring")
+  if(spec_col[i] != "waal_birdis") { var_ring_season <- extractVar(draws, "ringSeason") }
+  var_season <- extractVar(draws, "season")
+  var_resid <- draws$sigma_cosb^2 + draws$sigma_sinb^2
 
   ## Calculate total phenotypic variance 
-  if(spec_col[i] == "waal_birdis") { VP <- VA + Vring + Vseason + VR } else {
-  VP <- VA + Vring + VR }
+  if(spec_col[i] == "waal_birdis") { var_total <- var_animal + var_ring_pe + var_season + var_resid } else {
+  var_total <- var_animal + var_ring_pe + var_season + var_ring_season + var_resid }
 
-  ## Calculate h2
-  h2 <- VA / VP
+  ## Calculate h2, prop additive, animal model r_across
+  h2 <- var_animal / var_total
+  R_across = (var_animal + var_ring_pe) / var_total
+  prop_add = var_animal / (var_animal + var_ring_pe)
 
-  posteriors[[i]] <- data.frame(species = my_species,
-                           colony = my_colony,
-                           h2 = h2)
+  posteriors[[i]] <- data.frame(cbind(my_species, my_colony,
+                           h2, R_across = R_across, prop_add))
+    
   
 }
 
