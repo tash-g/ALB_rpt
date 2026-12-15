@@ -27,7 +27,7 @@ _ggpubr(v.0.6.3)_, _stringr(v.1.6.0)_, _kableExtra(v.1.4.0)_, _tidyr(v.1.3.2)_, 
 # Set-up
 
 ```{r setup, include=FALSE}
-knitr::opts_chunk$set(echo = FALSE, warning = FALSE, message = FALSE, eval = FALSE)
+knitr::opts_chunk$set(echo = FALSE, warning = FALSE, message = FALSE)
 
 source("R/0_setup.R")
 
@@ -44,15 +44,125 @@ packages <- c("dplyr", "magrittr", "ggplot2", "ggridges", "gridExtra", "tidyr", 
 invisible(lapply(packages, library, character.only = TRUE))
 
 ## Set colours
-col_Across <- "#91c5f2"
+col_between <- "#91c5f2"
 col_within <- "#0b3860"
 
-col_effort <- "#1b9e77"
+col_activity <- "#1b9e77"
 col_bearing <- "#aaf0db"
 col_slope <- "#0d4e3a"
 col_used <- "#3cddac"
 
+## Set behaviour ordering
+behaviour_order <- c(
+  "Trip duration",
+  "Landings per day",
+  "Flight time",
+  "Rest time",
+  "Foraging bearing",
+  "Bathymetry used",
+  "Chlorophyll-a used",
+  "SST used",
+  "Bathymetry preference",
+  "Chlorophyll-a preference",
+  "SST preference")
+
+
 ```
+
+## Table S1: Sample sizes
+
+```{r sample_sizes}
+
+load("Data/Processed/behavioural_repeatability_data.RData")
+load("Data/Processed/summarised_gps_trips.RData")
+
+gls_dat.sum <- rep_data %>%
+  select(c(species, colony, ring, season, start_date, end_date)) 
+
+gps_dat.sum <- all_gps.df %>%
+  select(c(species, colony, ring, season, start_date, end_date)) 
+
+# Check for overlap
+overlapping_gls <- gls_dat.sum %>%
+  mutate(gls_row_id = row_number()) %>%
+  inner_join(gps_dat.sum,
+    by = join_by(species, colony, ring,
+      overlaps(start_date, end_date, start_date, end_date)),
+    suffix = c("_gls", "_gps")) %>%
+  distinct(gls_row_id)
+
+# Drop overlapping GLS and combine
+sample_dat <- bind_rows(gps_dat.sum %>% mutate(source = "gps"),
+                      gls_dat.sum %>% mutate(gls_row_id = row_number(), source = "gls") %>%
+                                      anti_join(overlapping_gls, by = "gls_row_id") %>%
+                                      select(-gls_row_id))
+
+
+ind_per_seasons <- sample_dat %>%
+  group_by(colony, species, ring) %>%
+  summarise(n_seasons = n_distinct(season)) %>%
+  ungroup() %>%
+  mutate(rpt_category = case_when(
+    n_seasons == 1 ~ "1 seasons",
+    n_seasons == 2 ~ "2 seasons",
+    n_seasons == 3 ~ "3 seasons",
+    n_seasons > 3 ~ "4+ seasons")) %>%
+  group_by(colony, species, rpt_category) %>%
+  summarise(num_birds = n()) %>%
+  arrange(species, colony, rpt_category) %>%
+  pivot_wider(
+    names_from = rpt_category,       
+    values_from = num_birds, 
+    values_fill = 0) %>%
+  mutate(species = ifelse(species == "bbal", "BBAL", "WAAL"),
+         colony = ifelse(colony == "ker", "Kerguelen",
+                         ifelse(colony == "cro", "Crozet", "Bird Island"))) %>%
+  relocate(species, .before = colony) 
+
+trip_summary <- sample_dat %>%
+  group_by(colony, species, ring) %>%
+  summarise(n_trips = n(),
+            n_seasons = n_distinct(season),
+            .groups = "drop") %>%
+  group_by(colony, species) %>%
+  summarise(Total = n_distinct(ring),
+            'Trips/bird' = mean(n_trips),
+            'Seasons/bird' = mean(n_seasons)) %>%
+  mutate(species = ifelse(species == "bbal", "BBAL", "WAAL"),
+         colony = ifelse(colony == "ker", "Kerguelen",
+                         ifelse(colony == "cro", "Crozet", "Bird Island"))) 
+
+table_s1 <- merge(ind_per_seasons, trip_summary, by = c("species", "colony")) %>%
+  rename(Species = species, Colony = colony)
+
+kable(table_s1, format = "html", 
+      caption = 'Table S1. Sample sizes by species (BBAL = black-browed albatross; WAAL = wandering albatross) and colony, showing the number of individuals with 1, 2, 3, or 4+ seasons of data, total number of individuals, mean number of trips per individual, and mean number of seasons per individual. Data were collected using GLS and/or GPS devices.') %>%
+  collapse_rows(columns = c(1)) %>%
+  row_spec(2, extra_css = "border-bottom: 1px solid;") %>%
+  kable_classic(font_size = 12)
+
+```
+
+
+## Table S2: Pedigree summary stats
+
+```{r tableS2_heritability_summary}
+
+load("Outputs/Posteriors/table_s2_data.RData")
+
+table_s2 %<>%
+  relocate(population, .before = N) %>%
+  mutate(population = case_when(
+    population == "bbal_birdis" ~ "BBAL Bird Island",
+    population == "waal_birdis" ~ "WAAL Bird Island",
+    population == "waal_cro"    ~ "WAAL Crozet"))  
+
+kable(table_s2, format = "html", 
+  caption = "Pedigree descriptive statistics for the three study populations, where BBAL = black-browed albatross and WAAL = wandering albatross. $N$ = total individuals, founders = individuals with no known parents, paternal and maternal percentage give the percentage of individuals with known paternal (sire) and maternal (dam) links respectively. Generation depth represents the traceability of lineages, where mean depth indicates the average number of ancestral generations recorded per individual and maximum depth reflects the longest lineage tracked within each colony monitoring program.") %>%
+  kable_classic(font_size = 12)
+
+```
+
 
 ## Figure S1: Foraging tracks for all populations
 
@@ -151,7 +261,7 @@ for (i in 1:length(spec_col)) {
     coord_sf(crs = proj.utm, xlim = c(x_min, x_max), ylim = c(y_min, y_max),
              label_axes = list(top = "E", left = "N", bottom = "E", right = "N")) +
     geom_path(aes(x = coords.x1 , y = coords.x2, col = ringYr), size = 0.8,
-              dat = my_gps.proj.df, group = "identity") +
+              dat = my_gps.proj.df, group = ring) +
     scale_x_continuous(breaks = seq(-180, 180, by = 5)) +
     scale_y_continuous(breaks = seq(0, -90, by = -5)) + 
     scale_colour_viridis_d() +
@@ -193,9 +303,9 @@ for (file in plot_paths) {
 }
 
 png("Outputs/Figures/FIGS1_all_gps_tracks.png", width = 10, height = 10, units = "in", res = 700)
-ggarrange(bba_kerguelen_gps.plot + theme(plot.margin = unit(c(0,0,1,0), 'lines')), 
-          bba_birdis_gps.plot + theme(plot.margin = unit(c(0,0,1,0), 'lines')),
-          waal_crozet_gps.plot + theme(plot.margin = unit(c(0,0,1,0), 'lines')),
+ggarrange(bbal_ker_gps.plot + theme(plot.margin = unit(c(0,0,1,0), 'lines')), 
+          bbal_birdis_gps.plot + theme(plot.margin = unit(c(0,0,1,0), 'lines')),
+          waal_cro_gps.plot + theme(plot.margin = unit(c(0,0,1,0), 'lines')),
           waal_birdis_gps.plot + theme(plot.margin = unit(c(0,0,1,0), 'lines')),
           ncol = 2, nrow = 2,
           align = "h")
@@ -206,16 +316,15 @@ dev.off()
 
 # At-sea activity
 
-```{r effort_summary_stats, echo = TRUE }
+```{r activity_summary_stats, echo = TRUE }
 
-effort_rpt.full <- loadRData("Outputs/Posteriors/behavioural_repeatability_posteriors.RData")
+activity_rpt.full <- loadRData("Outputs/Posteriors/behavioural_repeatability_posteriors.RData")
 
-summaries <- effort_rpt.full %>%
+summaries <- activity_rpt.full %>%
   group_by(species, colony, behaviour) %>%
   summarise(
     r_within = mean(rpt_within, na.rm = TRUE),
     r_across = mean(rpt_across, na.rm = TRUE) )
-
 
 summaries %>%
   group_by(species) %>%
@@ -239,7 +348,7 @@ summaries %>%
     across_med = median(r_across)  )
 
 
-effort_rpt.full %>%
+activity_rpt.full %>%
   group_by(species) %>%
   summarise(med_diff = median(rpt_within) - median(rpt_across))
 
@@ -248,20 +357,19 @@ effort_rpt.full %>%
 
 ## Figure 2: Repeatability by species & colony
 
-```{r fig2_effort_rpt}
+```{r fig2_activity_rpt}
 
 ## Recode behaviour
-effort_rpt.full %<>%
+activity_rpt.full %<>%
   mutate(behaviour = recode(behaviour,
       "duration.hrs" = "Trip duration",
       "landings_per_day" = "Landings per day",
       "transit_time.pct" = "Flight time",
       "rest_time.pct" = "Rest time"),
-      behaviour = factor(behaviour),              
-      behaviour = forcats::fct_rev(behaviour))
+      behaviour = factor(behaviour, levels = c("Rest time", "Flight time", "Landings per day", "Trip duration")))
 
 # Pivot data longer for faceted plotting
-effort_rpt.long <- effort_rpt.full %>%
+activity_rpt.long <- activity_rpt.full %>%
   mutate(rpt_within_total = rpt_within + rpt_across) %>%
   pivot_longer(cols = c(rpt_within_total, rpt_within, rpt_across),
                names_to = "repeatability_type",
@@ -271,7 +379,7 @@ effort_rpt.long <- effort_rpt.full %>%
 
 
 # Get median and 95% credible interval 
-effort_rpt.summary <- effort_rpt.long %>%
+activity_rpt.summary <- activity_rpt.long %>%
   group_by(behaviour, repeatability_type, spec_col) %>%
   summarise(
     median_val = median(rpt, na.rm = TRUE),
@@ -279,12 +387,12 @@ effort_rpt.summary <- effort_rpt.long %>%
     upper_ci = quantile(rpt, 0.975, na.rm = TRUE) )
 
 
-rptplot <- ggplot(effort_rpt.summary, aes(x = median_val, y = behaviour, colour = repeatability_type)) +
+rptplot <- ggplot(activity_rpt.summary, aes(x = median_val, y = behaviour, colour = repeatability_type)) +
   geom_point(position = position_dodge(width = 0.6), size = 3) +
   geom_errorbarh(aes(xmin = lower_ci, xmax = upper_ci),
                  position = position_dodge(width = 0.6), height = 0.3) +
   facet_wrap(~spec_col, nrow = 2) +
-  scale_colour_manual(values = c(col_Across, col_within),
+  scale_colour_manual(values = c(col_between, col_within),
                       labels = c("Across-season", "Within-season"),
                       name = NULL) +
   labs(x = "Repeatability (median, 95% CI)", y = "") +
@@ -301,11 +409,11 @@ dev.off()
 
 ## Figure S2: Repeatability by species & colony (posteriors)
 
-```{r figs2_effort_rpt}
+```{r figs2_activity_rpt}
 
-rptplot_posteriors <- ggplot(effort_rpt.long, aes(x = rpt, y = behaviour, fill = repeatability_type)) +
+rptplot_posteriors <- ggplot(activity_rpt.long, aes(x = rpt, y = behaviour, fill = repeatability_type)) +
   geom_density_ridges(alpha = 0.6, scale = 1) +
-  scale_fill_manual(values = c(col_Across, col_within),
+  scale_fill_manual(values = c(col_between, col_within),
                     labels = c("Across-season", "Within-season"),
                     name = NULL) +
   facet_wrap(~spec_col, nrow = 2, scales = "free_x") +
@@ -322,21 +430,21 @@ dev.off()
 
 ## Table S4: Repeatability parameters
 
-```{r tableS4_effort_rpt}
+```{r tableS4_activity_rpt}
 
-effort_rpt.full <- loadRData("Outputs/Posteriors/behavioural_repeatability_posteriors.RData")
+activity_rpt.full <- loadRData("Outputs/Posteriors/behavioural_repeatability_posteriors.RData")
 
 # Reorder for table
-effort_rpt.full$behaviour <- factor(effort_rpt.full$behaviour, levels = rev(c(
-  "transit_time.pct",
+activity_rpt.full$behaviour <- factor(activity_rpt.full$behaviour, levels = rev(c(
   "rest_time.pct",
+  "transit_time.pct",
   "landings_per_day",
   "duration.hrs")))
 
-effort_rpt.full %<>% arrange(species, behaviour) 
+activity_rpt.full %<>% arrange(species, behaviour) 
 
 # Summarise output
-effort_rpt.table <- effort_rpt.full %>%
+activity_rpt.table <- activity_rpt.full %>%
   group_by(species, colony, behaviour) %>%
   summarise(var_ringSeason = sprintf("%.2f [%.2f, %.2f]",
               mean(var_ringSeason),
@@ -372,7 +480,7 @@ effort_rpt.table <- effort_rpt.full %>%
             n_birds = n_birds[1]) 
 
 # Make table
-kable(effort_rpt.table, format = "html") %>%
+kable(activity_rpt.table, format = "html") %>%
   kable_styling("striped", full_width = FALSE) %>%
   column_spec(1, background = "white") %>%  # remove stripe from column 1
   column_spec(2, background = "white") %>%  # remove stripe from column 2
@@ -387,25 +495,6 @@ kable(effort_rpt.table, format = "html") %>%
 
 ```{r bearing_rpt_estimates}
 
-# BBAL - Within
-bearings_rpt.summary %>% filter(repeatability_type == "rpt_within" & spec_col == "BBAL Bird Island") %>% ungroup
-bearings_rpt.summary %>% filter(repeatability_type == "rpt_within" & spec_col == "BBAL Kerguelen") %>% ungroup 
-
-# BBAL - Within
-bearings_rpt.summary %>% filter(repeatability_type == "rpt_across" & spec_col == "BBAL Bird Island") %>% ungroup
-bearings_rpt.summary %>% filter(repeatability_type == "rpt_across" & spec_col == "BBAL Kerguelen") %>% ungroup 
-
-# WAAL
-bearings_rpt.summary %>% filter(spec_col == "WAAL Bird Island") %>% ungroup
-bearings_rpt.summary %>% filter(spec_col == "WAAL Crozet") %>% ungroup
-
-```
-
-## Figure 3: Bearing and space use differences
-
-```{r fig3_spatial_rpt, fig.dim=c(6,6)}
-
-# Bearings ====
 load("Outputs/Posteriors/bearing_repeatability_posteriors.RData")
 
 # Pivot data longer for faceted plotting
@@ -435,18 +524,67 @@ bearings_rpt.summary %<>%
   arrange(spec_col) %>%
   mutate(spec_col = factor(spec_col, levels = unique(spec_col)))
 
-bearings_rpt.plot <- ggplot(bearings_rpt.summary, aes(x = median_val, y = behaviour, colour = repeatability_type)) +
-  geom_point(position = position_dodge(width = 0.6), size = 3) +
-  geom_errorbarh(aes(xmin = lower_ci, xmax = upper_ci),
-                 position = position_dodge(width = 0.6), height = 0.3) +
-  facet_wrap(~spec_col, nrow = 2) +
-  scale_colour_manual(values = c(col_Across, col_within),
-                      labels = c("Across-season", "Within-season"),
-                      name = NULL) +
-  labs(x = "Repeatability (median, 95% CI)", y = "") +
-  theme_bw() 
-  
-# BA comparisons ====
+# BBAL - Within
+bearings_rpt.summary %>% filter(repeatability_type == "rpt_within" & spec_col == "BBAL Bird Island") %>% ungroup
+bearings_rpt.summary %>% filter(repeatability_type == "rpt_within" & spec_col == "BBAL Kerguelen") %>% ungroup 
+
+# BBAL - Across
+bearings_rpt.summary %>% filter(repeatability_type == "rpt_across" & spec_col == "BBAL Bird Island") %>% ungroup
+bearings_rpt.summary %>% filter(repeatability_type == "rpt_across" & spec_col == "BBAL Kerguelen") %>% ungroup 
+
+# WAAL
+bearings_rpt.summary %>% filter(spec_col == "WAAL Bird Island") %>% ungroup
+bearings_rpt.summary %>% filter(spec_col == "WAAL Crozet") %>% ungroup
+
+```
+
+
+## BA overlap
+
+## Table S5: BA comparison statistics
+
+```{r tableS5_BA_comparison, echo = FALSE}
+
+load("Outputs/Posteriors/ba_model_summary.RData")
+
+# Reformat the table
+ba_summary %<>%
+  mutate(Species = toupper(species),
+         Colony = ifelse(colony == "birdis", "Bird Island", ifelse(colony == "cro", "Crozet", "Kerguelen")),
+    Term = case_when(
+      Term == "(Intercept)" ~ "Intercept",
+      Term == "comp_seasonbetween_season" ~ "Across seasons",
+      Term == "comp_indbetween_ring" ~ "Among individuals",
+      Term == "comp_indbetween_ring:comp_seasonbetween_season" ~ "Among individuals * Across seasons",
+      TRUE ~ "Inter-observation distance"),
+    Estimate = paste0(format_numbers(Estimate)," \u00B1 ", format_numbers(Std_Error) ),
+    t_value = format_numbers(t_value),
+    p_value = ifelse(
+      p_value < 0.001, "<0.001", sprintf("%.3f", p_value))  ) %>%
+  mutate(Term = factor(Term, levels = c(
+        "Intercept",
+        "Among individuals",
+        "Across seasons",
+        "Among individuals * Across seasons",
+        "Inter-observation distance") ) ) %>%
+  mutate(CI = paste0("[", format_numbers(CI_lower), ", ", format_numbers(CI_upper), "]") ) %>%
+  rename(`t value` = t_value,
+         `p value` = p_value ) %>%
+  select(-c(species, colony, Std_Error, CI_lower, CI_upper)) %>%
+  relocate(c(Species, Colony), .before = Term) %>%
+  relocate(CI, .before = `t value`) %>%
+  arrange(Species, Colony, Term)
+         
+knitr::kable(ba_summary, format = "html", 
+             caption = '<span style="font-size: 12px;">Table S5. Model outputs for BA comparisons. Bhattacharyyas Affinity measures overlap in two utilisation distributions.".</span>', digits = 3) %>%
+  row_spec(which(ba_summary$`p value` < 0.05 & ba_summary$Term != "Intercept"), bold = TRUE) %>%
+  collapse_rows(columns = c(1, 2)) %>%
+  kable_styling(font_size = 9)
+
+```
+
+
+```{r ba_summary}
 
 load("Outputs/Posteriors/ba_means.RData")
 ba_means %<>% filter(!is.na(comp_season)) %>% filter(!is.na(comp_ind))
@@ -477,6 +615,34 @@ ba_plot.df <- ba_means %>%
                                "bearings_Across_ring",
                                "bearings_within_ring"  )))
 
+
+ba_means %>% filter(species == "bbal" & colony == "birdis" & grepl("within", comp_ind) & grepl("within", comp_season))
+ba_means %>% filter(species == "bbal" & colony == "ker" & grepl("within", comp_ind) & grepl("within", comp_season))
+
+ba_means %>% filter(species == "waal" & colony == "birdis" & grepl("within", comp_season)) %>% summarise(mean=mean(emmean))
+ba_means %>% filter(species == "waal" & colony == "birdis" & grepl("Across", comp_season)) %>% summarise(mean=mean(emmean))
+ba_means %>% filter(species == "waal" & colony == "birdis" & grepl("within", comp_ind) & grepl("Across", comp_season))
+
+ba_means %>% filter(species == "waal" & colony == "cro" & grepl("within", comp_ind) & grepl("within", comp_season))
+
+```
+
+## Figure 3: Bearing and space use differences
+
+```{r fig3_spatial_rpt, fig.dim=c(6,6)}
+
+bearings_rpt.plot <- ggplot(bearings_rpt.summary, aes(x = median_val, y = behaviour, colour = repeatability_type)) +
+  geom_point(position = position_dodge(width = 0.6), size = 3) +
+  geom_errorbarh(aes(xmin = lower_ci, xmax = upper_ci),
+                 position = position_dodge(width = 0.6), height = 0.3) +
+  facet_wrap(~spec_col, nrow = 2) +
+  scale_colour_manual(values = c(col_between, col_within),
+                      labels = c("Across-season", "Within-season"),
+                      name = NULL) +
+  labs(x = "Repeatability (median, 95% CI)", y = "") +
+  theme_bw() 
+  
+
 ba_plot <- ggplot(ba_plot.df, aes(x = emmean, y = comp_ind, colour = comp_season)) +
   geom_point(position = position_dodge(width = 0.4), size = 3) +
   geom_errorbarh(aes(xmin = lower.CL, xmax = upper.CL),
@@ -485,7 +651,7 @@ ba_plot <- ggplot(ba_plot.df, aes(x = emmean, y = comp_ind, colour = comp_season
   labs(y = "", colour = "", x = "Bhattacharyya's Affinity") +
   facet_wrap(~spec_col, nrow = 2) +
   scale_colour_manual(
-    values = c(col_within, col_Across)) +
+    values = c(col_within, col_between)) +
   scale_y_discrete(labels = c("Within individual", "Among individuals"),
                       name = NULL) +
   theme_bw()
@@ -499,24 +665,10 @@ dev.off()
 ```
 
 
-## Mean overlap (BA)
-
-```{r ba_summary}
-
-ba_means %>% filter(species == "bbal" & colony == "birdis" & grepl("within", comp_ind) & grepl("within", comp_season))
-ba_means %>% filter(species == "bbal" & colony == "ker" & grepl("within", comp_ind) & grepl("within", comp_season))
-
-ba_means %>% filter(species == "waal" & colony == "birdis" & grepl("within", comp_season)) %>% summarise(mean=mean(emmean))
-ba_means %>% filter(species == "waal" & colony == "birdis" & grepl("Across", comp_season)) %>% summarise(mean=mean(emmean))
-ba_means %>% filter(species == "waal" & colony == "birdis" & grepl("within", comp_ind) & grepl("Across", comp_season))
-
-ba_means %>% filter(species == "waal" & colony == "cro" & grepl("within", comp_ind) & grepl("within", comp_season))
-
-```
 
 ## Figure S3: Bearing repeatability (posteriors)
 
-```{r figS3_effort_rpt}
+```{r figS3_activity_rpt}
 
 bearings_rpt.long %<>%
   mutate(repeatability_type = ifelse(repeatability_type == "rpt_within", "Within-season", "Across-season"),
@@ -529,7 +681,7 @@ bearings_rpt.long %<>%
 
 rptplot_posteriors <- ggplot(bearings_rpt.long, aes(x = rpt, y = repeatability_type, fill = repeatability_type)) +
   geom_density_ridges(alpha = 0.6, scale = 1) +
-  scale_fill_manual(values = c(col_Across, col_within),
+  scale_fill_manual(values = c(col_between, col_within),
                     labels = c("Across-season", "Within-season"),
                     name = NULL) +
   facet_wrap(~spec_col, nrow = 2, scales = "free_x") +
@@ -544,65 +696,6 @@ dev.off()
 
 ```
 
-## Table S5: BA comparison statistics
-
-```{r tableS5_BA_comparison, echo = FALSE}
-
-load("Outputs/Posteriors/ba_model_summary.RData")
-
-# Reformat the table
-ba_summary %<>%
-  mutate(
-    Species = toupper(species),
-    Colony = ifelse(
-      colony == "birdis", "Bird Island",
-      ifelse(colony == "cro", "Crozet", "Kerguelen")),
-    Term = case_when(
-      Term == "(Intercept)" ~ "Intercept",
-      Term == "comp_seasonbetween_season" ~ "Across seasons",
-      Term == "comp_indbetween_ring" ~ "Among individuals",
-      Term == "comp_indbetween_ring:comp_seasonbetween_season" ~ "Among individuals * Across seasons",
-      TRUE ~ "Inter-observation distance"),
-    Estimate = paste0(
-      format_numbers(Estimate),
-      " \u00B1 ",
-      format_numbers(Std_Error) ),
-    t_value = format_numbers(t_value),
-    p_value = ifelse(
-      p_value < 0.001,
-      "<0.001",
-      sprintf("%.3f", p_value))  ) %>%
-  mutate(
-    Term = factor(
-      Term,
-      levels = c(
-        "Intercept",
-        "Among individuals",
-        "Across seasons",
-        "Among individuals * Across seasons",
-        "Inter-observation distance") ) ) %>%
-  mutate(
-    CI = paste0(
-      "[",
-      format_numbers(CI_lower),
-      ", ",
-      format_numbers(CI_upper),
-      "]") ) %>%
-  rename(
-    `t value` = t_value,
-    `p value` = p_value ) %>%
-  select(-c(species, colony, Std_Error, CI_lower, CI_upper)) %>%
-  relocate(c(Species, Colony), .before = Term) %>%
-  relocate(CI, .before = `t value`) %>%
-  arrange(Species, Colony, Term)
-         
-knitr::kable(ba_summary, format = "html", 
-             caption = '<span style="font-size: 12px;">Table S5. Model outputs for BA comparisons. Bhattacharyyas Affinity measures overlap in two utilisation distributions.".</span>', digits = 3) %>%
-  row_spec(which(ba_summary$`p value` < 0.05 & ba_summary$Term != "Intercept"), bold = TRUE) %>%
-  collapse_rows(columns = c(1, 2)) %>%
-  kable_styling(font_size = 9)
-
-```
 
 
 ## Figure S4: Example GPS tracks
@@ -686,16 +779,16 @@ for (i in 1:length(spec_col)) {
             legend.position = "none", 
             plot.caption = element_text(face = "italic")) 
   
+  plot_name <- paste0(spec_col[i], "_example_gps.plot")
   assign(paste0(spec_col[i], "_example_gps.plot"), example_gps.plot)
-  plot_name <- paste0(spec_col[i], "_gps.plot")
   save(list = plot_name, file = paste0("Outputs/Plots/", spec_col[i], "_example_gps_plot.RData"))
   
 }
 
 png("Outputs/Figures/FIGS4_spatial_repeatability_example_tracks.png", width = 10, height = 10, units = "in", res = 700)
-ggarrange(bbal_kerguelen_example_gps.plot + theme(plot.margin = unit(c(0,0,1,0), 'lines')), 
+ggarrange(bbal_ker_example_gps.plot + theme(plot.margin = unit(c(0,0,1,0), 'lines')), 
           bbal_birdis_example_gps.plot + theme(plot.margin = unit(c(0,0,1,0), 'lines')),
-          waal_crozet_example_gps.plot + theme(plot.margin = unit(c(0,0,1,0), 'lines')),
+          waal_cro_example_gps.plot + theme(plot.margin = unit(c(0,0,1,0), 'lines')),
           waal_birdis_example_gps.plot + theme(plot.margin = unit(c(0,0,1,0), 'lines')),
           ncol = 2, nrow = 2,
           align = "h")
@@ -793,7 +886,7 @@ rpt_used.plot <- ggplot(used_variances, aes(x = rpt, y = Environment, colour = g
   labs(y = "", colour = "", x = "Repeatability (95% CI)") +
   facet_wrap(~spec_col, nrow = 2) +
   scale_colour_manual(
-    values = c(col_Across, col_within),
+    values = c(col_between, col_within),
     labels = c("Across-season", "Within-season"),
     name = NULL) +
   theme_bw() +
@@ -803,7 +896,6 @@ rpt_used.plot <- ggplot(used_variances, aes(x = rpt, y = Environment, colour = g
 png(file = "Outputs/Figures/FIG4_habitat_used_repeatability.png", width = 10, height = 10, units = "in", res = 300)
 rpt_used.plot
 dev.off()
-
 
 ```
 
@@ -880,12 +972,15 @@ all_condR_results <- rbind(bbal_birdis_condR_results,
                            waal_birdis_condR_results, 
                            waal_cro_condR_results)
 
+median(bbal_birdis_condR_results$med_rpt); range(bbal_birdis_condR_results$med_rpt)
+
+# Overall median difference within-between
 all_condR_results %>%
   select(species, colony, env, level, med_rpt) %>%
   pivot_wider(names_from = level, values_from = med_rpt) %>%
-  summarise(diff = median(within - Across, na.rm = TRUE))
+  summarise(diff = median(within - between, na.rm = TRUE), .groups = "drop")
 
-rpt.table <- all_condR_results %>%
+table_s7 <- all_condR_results %>%
   select(-marginal_R2) %>%
   rename(Species = species, Colony = colony, Level = level, Environment = env) %>%
   relocate(Environment, .before = Level) %>%
@@ -902,6 +997,10 @@ rpt.table <- all_condR_results %>%
          `R_cond` = paste0(med_rpt, " [", LCL_rpt, ", ", UCL_rpt, "]")) %>%
   select(-c(slope_var, LCL_slope_var, UCL_slope_var, med_rpt, LCL_rpt, UCL_rpt)) %>%
   arrange(Species, Colony, Environment, Level)
+
+```
+
+```{r table_s7}
 
 kable(rpt.table, format = "html") %>% 
   collapse_rows(columns = c(1, 2, 3)) %>%
@@ -986,11 +1085,20 @@ load("Outputs/Posteriors/heritability_posteriors_all.RData")
 
 by_behaviour <- posteriors_all %>%
   group_by(spec_col, behaviour, group) %>%
-  summarise(
-    med_h2 = median(h2, na.rm = TRUE),
-    .groups = "drop")
+  summarise(med_h2 = median(h2, na.rm = TRUE),
+            LCL = quantile(h2, 0.025, na.rm = TRUE),
+            UCL = quantile(h2, 0.975, na.rm = TRUE),
+            LCL_prop = quantile(prop_add, 0.025, na.rm = TRUE),
+            UCL_prop = quantile(prop_add, 0.975, na.rm = TRUE),
+            .groups = "drop")
 
-by_behaviour %>%
+by_behaviour %>% filter(group == "activity") %>% summarise(max_med = max(med_h2), max_UCL = max(UCL)) 
+
+by_behaviour %>% filter(group == "bearings") 
+
+by_behaviour %>% filter(group == "slopes" | group == "used") %>% summarise(min_med = min(med_h2), max_med = max(med_h2), min_LCL = min(LCL), max_UCL = max(UCL))
+
+overall <- by_behaviour %>%
   group_by(spec_col) %>%
   summarise(
     overall_median = median(med_h2, na.rm = TRUE),
@@ -1000,24 +1108,6 @@ by_behaviour %>%
 
 ```
 
-## Table S2: Summary stats
-
-```{r tableS2_heritability_summary}
-
-load("Outputs/Posteriors/table_s2_data.RData")
-
-table_s2 %<>%
-  relocate(population, .before = N) %>%
-  mutate(population = case_when(
-    population == "bbal_birdis" ~ "BBAL Bird Island",
-    population == "waal_birdis" ~ "WAAL Bird Island",
-    population == "waal_cro"    ~ "WAAL Crozet"))  
-
-kable(table_s2, format = "html", 
-  caption = "Pedigree descriptive statistics for the three study populations, where BBAL = black-browed albatross and WAAL = wandering albatross. $N$ = total individuals, founders = number individuals with no known parents, paternal and maternal percentage give the percentage of individuals with known paternal (sire) and maternal (dam) links respectively. Generation depth represents the traceability of lineages, where mean depth indicates the average number of ancestral generations recorded per individual and maximum depth reflects the longest lineage tracked within each colony monitoring program.") %>%
-  kable_classic(font_size = 12)
-
-```
 
 
 ## Figure 6: Plot heritability
@@ -1032,14 +1122,15 @@ posteriors.summary <- posteriors_all %>%
   summarise(
     median_val = median(h2, na.rm = TRUE),
     lower_ci = quantile(h2, 0.025, na.rm = TRUE),
-    upper_ci = quantile(h2, 0.975, na.rm = TRUE) )
+    upper_ci = quantile(h2, 0.975, na.rm = TRUE) ) %>%
+  mutate(behaviour = factor(behaviour, levels = rev(behaviour_order)) )
 
 heritability_plot_medians <- ggplot(posteriors.summary, aes(x = median_val, y = behaviour, col = group)) +
   geom_point(position = position_dodge(width = 0.6), size = 3) +
   geom_errorbarh(aes(xmin = lower_ci, xmax = upper_ci),
                  position = position_dodge(width = 0.6), height = 0.3) +
   scale_colour_manual(values = c(
-    "effort" = col_effort,
+    "activity" = col_activity,
     "bearings" = col_bearing,
     "used" = col_used,
     "slopes" = col_slope)) +
@@ -1061,10 +1152,12 @@ dev.off()
 
 load("Outputs/Posteriors/heritability_posteriors_all.RData")
 
+posteriors_all %<>% mutate(behaviour = factor(behaviour, levels = rev(behaviour_order)))
+
 heritability_plot <- ggplot(posteriors_all, aes(x = h2, y = behaviour, fill = group)) +
   geom_density_ridges(alpha = 0.6, scale = 1) +
   scale_fill_manual(values = c(
-    "effort" = col_effort,
+    "activity" = col_activity,
     "bearings" = col_bearing,
     "slopes" = col_slope,
     "used" = col_used)) +
@@ -1082,7 +1175,7 @@ dev.off()
 
 ## Table S8: Posteriors of heritability
 
-```{r tableS8_heritability}
+```{r prep_heritability_table}
 
 load("Outputs/Posteriors/heritability_posteriors_all.RData")
 
@@ -1099,26 +1192,27 @@ posteriors_all.summary %>%
             min_val = min(median),
             max_val = max(median))
 
-heritability_table <- posteriors_all %>%
+table_s8 <- posteriors_all %>%
   group_by(spec_col, behaviour) %>%
   summarise(
     median = median(h2),
     lower = quantile(h2, 0.025),
-    upper = quantile(h2, 0.975)) %>%
+    upper = quantile(h2, 0.975),
+    .groups = "drop") %>%
+  mutate(behaviour = factor(behaviour, levels = behaviour_order)) %>%
   mutate(across(where(is.numeric), ~ round(.x, 2))) %>%
-  mutate("Estimated h2" = paste0(median, " [", lower, ", ", upper, "]")) %>%
-  select(c(spec_col, behaviour, 'Estimated h2')) %>%
+  mutate(`Estimated h2` = paste0(median, " [", lower, ", ", upper, "]")) %>%
   arrange(spec_col, behaviour) %>%
   separate(spec_col, into = c("Species", "Colony"), sep = " ", extra = "merge") %>%
-  rename(Behaviour = behaviour)
+  rename(Behaviour = behaviour) %>%
+  mutate(Behaviour = as.character(Behaviour)) %>%
+  select(-c(median, lower, upper))
  
-heritability_table$Behaviour <- factor(
-  heritability_table$Behaviour,
-  levels = rev(levels(heritability_table$Behaviour)))
+```
 
-heritability_table %<>% arrange(Species, Colony, Behaviour)
+```{r table_s8_heritability}
 
-kable(heritability_table, format = "html") %>% 
+kable(table_s8, format = "html") %>% 
   collapse_rows(columns = c(1, 2)) %>%
   kable_classic(font_size = 12)
 
@@ -1131,12 +1225,12 @@ kable(heritability_table, format = "html") %>%
 
 ```{r combine_repeatabilities}
 
-# Effort ====
+# Activity ====
 
-effort_rpt.full <- loadRData("Outputs/Posteriors/behavioural_repeatability_posteriors.RData")
+activity_rpt.full <- loadRData("Outputs/Posteriors/behavioural_repeatability_posteriors.RData")
 
 ## Recode behaviour
-effort_rpt.full %<>%
+activity_rpt.full %<>% 
   mutate(behaviour = recode(behaviour,
       "duration.hrs" = "Trip duration",
       "landings_per_day" = "Landings per day",
@@ -1146,7 +1240,7 @@ effort_rpt.full %<>%
       behaviour = forcats::fct_rev(behaviour))
 
 # Pivot data longer for faceted plotting
-effort_rpt.summary <- effort_rpt.full %>%
+activity_rpt.summary <- activity_rpt.full %>%
   select(c(species, colony, behaviour, rpt_within, rpt_across)) %>%
   mutate(spec_col = paste(species, colony, sep = " ")) %>%
   pivot_longer(cols = c(rpt_within, rpt_across),
@@ -1262,7 +1356,7 @@ preference_rpt.summary <- rbind(bbal_birdis_condR_results,
   relocate(spec_col, behaviour, rpt_across, rpt_within)
 
 # Bind all repeatability values
-rpt_all.summary <- rbind(effort_rpt.summary,
+rpt_all.summary <- rbind(activity_rpt.summary,
                          bearings_rpt.summary,
                          used_rpt.summary,
                          preference_rpt.summary) 
@@ -1270,8 +1364,6 @@ rpt_all.summary <- rbind(effort_rpt.summary,
 ```
 
 ```{r combine_rpt_with_h2}
-
-#rpt_all.summary
 
 load("Outputs/Posteriors/heritability_posteriors_all.RData")
 
@@ -1298,14 +1390,7 @@ h2_all.summary <- posteriors_all %>%
 
 
 # Combine the dataframes
-behaviour_order <- c("Flight time", "Landings per day", "Rest time", "Trip duration",
-                     "Foraging bearing",
-                     "Bathymetry used", "Chlorophyll-a used", "SST used",
-                     "Bathymetry preference", "Chlorophyll-a preference", "SST preference", "Near shelf break preference",
-                     "On shelf preference", "Off shelf preference")
-
-
-rpt_h2_all.summary <- merge(rpt_all.summary, h2_all.summary, by = c("spec_col", "behaviour")) %>%
+table_s9 <- merge(rpt_all.summary, h2_all.summary, by = c("spec_col", "behaviour")) %>%
   select(-rpt_within) %>%
   mutate(behaviour = factor(behaviour, levels = behaviour_order)) %>%
   arrange(spec_col, behaviour)
@@ -1317,7 +1402,7 @@ rpt_h2_all.summary <- merge(rpt_all.summary, h2_all.summary, by = c("spec_col", 
 
 ```{r tableS9_all_rpt_h2}
 
-kable(rpt_h2_all.summary, format = "html") %>%
+kable(table_s9, format = "html") %>%
   collapse_rows(columns = 1) %>%
   kable_classic(font_size = 12)
 

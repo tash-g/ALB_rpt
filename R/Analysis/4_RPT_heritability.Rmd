@@ -26,7 +26,7 @@ _purrr(v.1.2.1)_, _pedigree(v.1.4.2)_, _pedtricks(v.0.5.0)_, _MCMCglmm(v.2.36)_,
 # Set-up
 
 ```{r setup, include=FALSE}
-knitr::opts_chunk$set(echo = FALSE, warning = FALSE, message = FALSE, eval = FALSE)
+knitr::opts_chunk$set(echo = FALSE, warning = FALSE, message = FALSE)
 
 source("R/0_setup.R")
 
@@ -163,7 +163,7 @@ for (i in 1:length(spec_col)){
   
   for (j in 1:length(VA))  {
       
-      print(paste0("Processing VA: ", VA[i], " (", j, " of ", length(VA), ")"))
+      print(paste0("Processing VA: ", VA[j], " (", j, " of ", length(VA), ")"))
     
       va_results <- expand.grid(VA=VA[j], rep=1:nrep, posterior=NA, cilow=NA, cihigh=NA)
   
@@ -275,9 +275,6 @@ waal_cro.slopes <- loadRData("Outputs/Posteriors/waal_cro_habitat_pref_h2_poster
 
 posteriors_slopes <- rbind(bbal_birdis.slopes, waal_birdis.slopes, waal_cro.slopes)
 
-
-
-
 # Bind the behaviours into one dataframe ====
 
 posteriors_activity %<>%
@@ -292,39 +289,36 @@ posteriors_bearings %<>%
          group = "bearings")
 
 posteriors_used %<>%
-  rename(behaviour = env,
-         prop_add = h2) %>%
+  rename(behaviour = env) %>%
   mutate(behaviour = paste0(behaviour, " used"),
-         group = "used",
          R_across_anim = NA,
-         h2 = NA) %>%
+         group = "used") %>%
   relocate(c(spec_col, h2, R_across_anim, prop_add, behaviour, group)) %>%
   mutate(behaviour = factor(
     behaviour,
-    levels = rev(c("Bathymetry used", "Chlorophyll used", "SST used"))))
+    levels = rev(c("Bathymetry used", "Chlorophyll-a used", "SST used"))))
 
 posteriors_slopes %<>%
-  rename(behaviour = env,
-         prop_add = h2) %>%
+  rename(behaviour = env) %>%
   mutate(behaviour = paste0(behaviour, " preference"),
-         group = "slopes",
          R_across_anim = NA,
-         h2 = NA) %>%
+         group = "slopes") %>%
   relocate(c(spec_col, h2, R_across_anim, prop_add, behaviour, group)) %>%
   mutate(behaviour = factor(
     behaviour,
-    levels = rev(c("Bathymetry preference", "Chlorophyll preference", "SST preference"))))
+    levels = rev(c("Bathymetry preference", "Chlorophyll-a preference", "SST preference"))))
 
 posteriors_all <- rbind(posteriors_activity, posteriors_bearings, posteriors_used, posteriors_slopes) 
 
 # Change ordering for plot/table
 posteriors_all %<>%
    mutate(behaviour = factor(behaviour, 
-                             levels = c("Trip duration", "Rest time", "Landings per day", "Flight:Rest ratio", "Flight time",
+                             levels = c("Trip duration", "Landings per day", "Flight time", "Rest time",
                                         "Foraging bearing",
-                                        "Bathymetry used", "Chlorophyll used", "SST used",
-                                        "Bathymetry preference", "Chlorophyll preference", "SST preference"))) %>%
-   arrange(spec_col, behaviour)
+                                        "Bathymetry used", "Chlorophyll-a used", "SST used",
+                                        "Bathymetry preference", "Chlorophyll-a preference", "SST preference"))) %>%
+   arrange(spec_col, behaviour) %>%
+   mutate(across(c(h2, R_across_anim, prop_add), as.numeric))
 
 posteriors_all$behaviour <- factor(
   posteriors_all$behaviour,

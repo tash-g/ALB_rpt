@@ -2,8 +2,6 @@
 # * DATA PROCESSING * -----------------------------------------------------
 
 cut_to_breeding <- function(data, medLay, medHatch, hatchTime, broodTime) {
-  
-  # Process the data
   data %>%
     mutate(rs = ifelse(is.na(rs), "UNKNOWN", rs)) %>%
     mutate(lay_date = ifelse(is.na(lay_date), paste0(season - 1, "-", medLay), as.character(lay_date)),
@@ -47,8 +45,6 @@ format_numbers <- function(x) {
 
 
 label_breeding <- function(data, medLay, medHatch) {
-  
-  # Process the data
   data %>%
     mutate(rs = ifelse(is.na(rs), "UNKNOWN", rs)) %>%
     mutate(lay_date = ifelse(is.na(lay_date), paste0(season - 1, "-", medLay), as.character(lay_date)),
@@ -68,7 +64,6 @@ label_breeding <- function(data, medLay, medHatch) {
 
 
 loadRData <- function(fileName){
-  #loads an RData file, and returns it
   load(fileName)
   get(ls()[ls() != "fileName"])
 }
@@ -86,51 +81,35 @@ scale_2SD <- function(variable) { (variable - mean(variable, na.rm = TRUE)) / sd
 # envX = env_current
 # df_val = df_ID_season
 
-
 bootstrap_condR <- function(model, env_name, levelX, n_sim, envX, speciesX) {
-  
   habitat_var <- paste0(env_name, "_scaled")
   if(speciesX == "WAAL" & env_name == "chl") { habitat_var = "chl_scaled_log"}
+  
   xrange_90 <- quantile(envX, probs = c(0.05, 0.95), na.rm = TRUE)
   
-  if(levelX == "between") {
-    grp_name <- "ID"
-    df_val   <- df_ID
-  } else {
-    grp_name <- "ID_season"
-    df_val   <- df_ID_season  }
+  grp_name  <- if (levelX == "between") "ID" else "ID_season"
+  n_grp     <- ngrps(model)$cond
+  df_val    <- n_grp[[grp_name]] - 1
+  df_tripID <- n_grp[["tripID"]] - 1
   
-  # Extract fixed effects and their covariance matrix
   beta_hat <- fixef(model)$cond
   vcov_beta <- vcov(model)$cond
   vc <- VarCorr(model)$cond
-  
-  # Extract variance components (point estimates)
   var_int <- as.numeric(vc[[grp_name]][1,1])
   grp_slope_name <- paste0(grp_name, ".1")
   var_slope <- as.numeric(vc[[grp_slope_name]][1,1])
   var_tripID <- as.numeric(vc$tripID[1,1])
   var_resid <- (pi^2)/3
   
-  # Compute condR 
   condR_sim <- list()
-  
   for (n in 1:n_sim ) {
-    
     print(paste0("Iteration ", n, " of ", n_sim))
-    
-    ## 1. Sample fixed effects from multivariate normal
     beta_sim <- mvrnorm(1, mu = beta_hat, Sigma = vcov_beta)
-    
-    ## 2. Sample variance components from scaled chi-square approximation
     var_int_sim <- var_int * rchisq(1, df = df_val) / df_val
     var_slope_sim <- var_slope * rchisq(1, df = df_val) / df_val
     var_tripID_sim <- var_tripID * rchisq(1, df = df_tripID) / df_tripID
-    
-    ## 3. Make the covariance matrix
     Sigma_sim = matrix(c(var_int_sim, 0, 0, var_slope_sim), nrow = 2)
     
-    ## 4. Compute conditional repeatability
     sim_out <- condR(
       betaX = beta_sim[habitat_var], 
       meanX = mean(envX), 
@@ -141,10 +120,8 @@ bootstrap_condR <- function(model, env_name, levelX, n_sim, envX, speciesX) {
       xrange = xrange_90)
     
     condR_sim[[n]] <- sim_out$condR %>% mutate(sim = n)
-    
   }
   
-  # Summarise the output
   bind_rows(condR_sim) %>%
     group_by(x) %>%
     summarise(median = median(condR, na.rm = TRUE),
@@ -159,46 +136,27 @@ bootstrap_condR <- function(model, env_name, levelX, n_sim, envX, speciesX) {
 # spec_col = "bbal_birdis"
 # meta_df = pnts_meta
 
-extract_habitat_slopes <- function(env_vars, spec_col) {#, meta_df) {
-  
+extract_habitat_slopes <- function(env_vars, spec_col) {
   bind_rows(lapply(env_vars, function(env) {
-    load(paste0("Outputs/Models/", spec_col, "_glmm_between_", env, ".RData"))
-    my_mod <- get(paste0(spec_col, "_glmm.between_", env))
-    slopes <- ranef(my_mod)$cond$ID
-    data.frame(ring = rownames(slopes), slope = slopes[, 2], env = env)
-    }))
-  
-  # # Map over the environmental variables to create a list of dataframes
-  # slopes_list <- lapply(env_vars, function(env) {
-  #   
-  #   # Load model
-  #   file_path <- paste0("Outputs/", spec_col, "_glmm_within_", env, ".RData")
-  #   load(file_path)
-  #   
-  #   # Extract the model object 
-  #   obj_name <- paste0(spec_col, "_glmm.within_", env)
-  #   my_mod <- get(obj_name)
-  #   
-  #   # Ger random slopes
-  #   slopes <- ranef(my_mod)$cond$tripID
-  #   
-  #   # Make the dataframe
-  #   df <- data.frame(
-  #     tripID = rownames(slopes),
-  #     slope = slopes[, 2],
-  #     env = env) %>%
-  #     left_join(meta_df, by = "tripID") %>%
-  #     separate(tripID, into = c("ring", "season", "tripID"), sep = "_", remove = FALSE) %>%
-  #     relocate(ring, season, tripID, phase, env, slope)
-  #   
-  #   return(df)
-  # })
-  # 
-  # # Combine everything
-  # final_df <- bind_rows(slopes_list)
-  # return(final_df)
+    mod    <- loadRData(paste0("Outputs/Models/", spec_col, "_glmm_trip_", env, ".RData"))
+    slopes <- ranef(mod)$cond$tripID
+    data.frame(tripID = rownames(slopes), slope = slopes[, 2], env = env)
+  })) %>%
+    separate(tripID, into = c("ring", "season", "trip"), sep = "_", remove = FALSE)
 }
 
+# env = "bathy"
+# spec_col = "bbal_birdis"
+
+# extract_habitat_slopes <- function(env_vars, spec_col) {
+#   bind_rows(lapply(env_vars, function(env) {
+#     load(paste0("Outputs/Models/", spec_col, "_glmm_within_", env, ".RData"))
+#     my_mod <- get(paste0(spec_col, "_glmm.within_", env))
+#     slopes <- ranef(my_mod)$cond$ID_season
+#     data.frame(ID_season = rownames(slopes), slope = slopes[, 2], env = env) %>%
+#       separate(ID_season, into = c("ring", "season"), sep = "_", remove = FALSE)
+#   }))
+# }
 
 # model = mod_within
 # env_name = env_vars[i]
@@ -211,11 +169,8 @@ extract_pref_metrics <- function(model, env_name, levelX, envX, speciesX, colony
   
   habitat_var <- paste0(env_name, "_scaled")
   if(speciesX == "WAAL" & env_name == "chl") { habitat_var = "chl_scaled_log"}
-  
   grp_name = ifelse(levelX == "between", "ID", "ID_season")
   xrange_90 <- quantile(envX, probs = c(0.05, 0.95), na.rm = TRUE)
-  
-  # Extract slope variance + CIs 
   mod_CI <- confint(model, component = "cond", method = "Wald")
   target_row <- grep(paste0("Std.Dev.*\\|", grp_name, ".1"), rownames(mod_CI), value = TRUE)
   
@@ -223,12 +178,17 @@ extract_pref_metrics <- function(model, env_name, levelX, envX, speciesX, colony
   s_LCL <- mod_CI[target_row, "2.5 %"]^2
   s_UCL <- mod_CI[target_row, "97.5 %"]^2
   
-  # Estimate conditional repeatability
   vc <- VarCorr(model)$cond
   my_sigma <- matrix(c(as.numeric(vc[[grp_name]]), 0, 0, as.numeric(vc[[paste0(grp_name, ".1")]])), nrow = 2)
   
-  res <- condR(betaX = fixef(model)$cond[habitat_var], meanX = mean(envX), Vx = var(envX), 
-               Vr = (pi^2)/3, Sigma = my_sigma, Vo = as.numeric(vc$tripID), xrange = xrange_90)
+  res <- condR(
+    betaX  = as.numeric(fixef(model)$cond[habitat_var]),
+    meanX  = as.numeric(mean(envX, na.rm = TRUE)),
+    Vx     = as.numeric(var(envX, na.rm = TRUE)),
+    Vr     = (pi^2) / 3,
+    Sigma  = my_sigma,
+    Vo     = as.numeric(vc$tripID),
+    xrange = as.numeric(xrange_90))
   
   df <- data.frame(species = speciesX, colony = colonyX, level = levelX, env = env_name,
              slope_var = s_var, LCL_slope_var = s_LCL, UCL_slope_var = s_UCL,
@@ -245,10 +205,16 @@ extract_pref_metrics <- function(model, env_name, levelX, envX, speciesX, colony
 
 
 
-#df <- split_df[[1]]
+fit_trip_pref_model <- function(data, env, fixed_terms, spec_col, env_metrics) {
+  form <- as.formula(paste0("used ~ ", fixed_terms,
+                            " + (1 | tripID) + (0 + ", env_metrics[[env]], " | tripID)"))
+  mod <- glmmTMB(form, data = data, family = binomial())
+  save(mod, file = paste0("Outputs/Models/", spec_col, "_glmm_trip_", env, ".RData"))
+  mod
+}
+
 
 make_plot <- function(df) {
-  
   df %<>% group_by(env, group) %>%
     arrange(estimate) %>%
     mutate(rank = row_number()) %>%
@@ -266,7 +232,6 @@ make_plot <- function(df) {
     theme_bw() +
     theme(axis.text.y = element_blank(),
           axis.ticks.y = element_blank())
-
 }
 
 
@@ -279,85 +244,79 @@ make_plot <- function(df) {
 # mod_form = "~ dist_col + phase + (1| season) + (1 | tripID) + (1 | ID_season) "
 
 model_habitat_use <- function(data, env_vars, speciesX, colonyX, nsim = 100, mod_form) {
-  
   var_results <- list()
   ranef_results <- list()
   
   for (env in env_vars) {
     
     message(paste0("Modelling ", env, " for ", speciesX, " ", colonyX, "..."))
-    
-    # Fit Model
     form <- as.formula(paste(env, mod_form))
     mod <- lmer(form, data = data)
-    
-    # Extract variance components & calc repeatability
     vc <- as.data.frame(VarCorr(mod))
     v_total  <- sum(vc$vcov)
     
-    # Bootstrap CIs
     set.seed(123)
     
     ## Adjust for WAAL Bird Is (no across-season)
-    
     if (speciesX == "WAAL" & colonyX == "Bird Island") {
-      
       boot <- bootMer(mod, FUN = repeat_func_waBI, nsim = nsim, .progress = "txt")
       rpt_CI <- apply(boot$t, 2, function(x) quantile(x, c(0.025, 0.975)))
-      
       v_within <- vc[vc$grp == "ID_season", "vcov"]
       v_across <- NA
-      
       rpt_within <- v_within / v_total
       rpt_across <- NA
-      
       LCL_w <- rpt_CI[1, 1]; UCL_w <- rpt_CI[2, 1]
       LCL_a <- NA; UCL_a <- NA
-      
     } else {
-      
       boot <- bootMer(mod, FUN = repeat_func, nsim = nsim, .progress = "txt")
       rpt_CI <- apply(boot$t, 2, function(x) quantile(x, c(0.025, 0.975)))
-      
       v_across <- vc[vc$grp == "ID", "vcov"]
       v_within <- vc[vc$grp == "ID_season", "vcov"] + v_across
-      
       rpt_across <- v_across / v_total
       rpt_within <- v_within / v_total
-      
       LCL_w <- rpt_CI[1, 1]; UCL_w <- rpt_CI[2, 1]
       LCL_a <- rpt_CI[1, 2]; UCL_a <- rpt_CI[2, 2]
-      
     }
     
-  
-    # Store metrics
     var_results[[env]] <- vc %>%
       rename(Effect = grp, Variance = vcov, `Std. dev` = sdcor) %>%
-      mutate(
-        Environment = env,
-        Species = speciesX,
-        Colony = colonyX,
-        rpt_within = v_within / v_total,
-        rpt_across = v_across / v_total,
-        LCL_within = LCL_w, UCL_within = UCL_w,
-        LCL_across = LCL_a, UCL_across = UCL_a) %>%
+      mutate(Environment = env,
+             Species = speciesX,
+             Colony = colonyX,
+             rpt_within = v_within / v_total,
+             rpt_across = v_across / v_total,
+             LCL_within = LCL_w, UCL_within = UCL_w,
+             LCL_across = LCL_a, UCL_across = UCL_a) %>%
       relocate(Species, Colony, Environment, Effect, Variance, `Std. dev`, rpt_across, LCL_across,
                UCL_across, rpt_within, LCL_within, UCL_within) %>%
       select(-c(var1, var2))
     
-    # Store random effects
     ranef_results[[env]] <- broom.mixed::tidy(mod, effects = "ran_vals", conf.int = TRUE) %>%
-      #filter(group == "tripID") %>%
       mutate(env = env, species = speciesX, colony = colonyX) %>%
-      #separate(level, into = c("ring", "season", "trip")) %>%
       relocate(c(species, colony), .before = effect)  
     }
   
-  return(list(
-    variance = bind_rows(var_results),
-    ranefs = bind_rows(ranef_results)
-  ))
+  return(list(variance = bind_rows(var_results), ranefs = bind_rows(ranef_results)))
+}
+
+
+prep_preference_data <- function(data, n_used = 1, n_avail = 6) {
+  
+  set.seed(817)
+  
+  data %>%
+    group_by(tripID, date_hourly) %>%
+    reframe({
+      used_point   <- filter(cur_data_all(), used == 1) %>% slice_sample(n = n_used)
+      avail_points <- filter(cur_data_all(), used == 0) %>% slice_sample(n = n_avail)
+      bind_rows(used_point, avail_points)
+    }) %>%
+    ungroup() %>%
+    mutate(
+      sst_scaled      = scale_2SD(SST),
+      bathy_scaled    = scale_2SD(bathy),
+      chl_scaled      = scale_2SD(chlA),
+      dist_col_scaled = scale_2SD(dist_col))
 }
 
 
@@ -374,36 +333,28 @@ prep_used_data <- function(data, thin_hours) {
 
 process_categorical_slopes <- function(model, levelX, n_sim) {
   
-  if(levelX == "between") {
-    grp_name <- "ID"
-    df_val   <- df_ID
-  } else {
-    grp_name <- "ID_season"
-    df_val   <- df_ID_season  }
+  grp_name  <- if (levelX == "between") "ID" else "ID_season"
+  n_grp     <- ngrps(model)$cond
+  df_val    <- n_grp[[grp_name]] - 1
+  df_tripID <- n_grp[["tripID"]] - 1
   
-  # Extract fixed effects and their covariance matrix
   vc <- VarCorr(model)$cond
   V_int <- as.numeric(vc[[grp_name]][1,1])
   V_tripID <- as.numeric(vc$tripID[1,1])
-  
-  # Extract variance components (point estimates)
   grp_slope_name <- paste0(grp_name, ".1")
   V_slopes_matrix <- vc[[grp_slope_name]]
   V_slope_vec <- diag(V_slopes_matrix)
   V_resid <- (pi^2) / 3
   
-  # Get CIs for slope variance
   mod_CI <- confint(model, component = "cond", method = "Wald")
   target_rows <- grep(paste0("Std.Dev.*\\|", grp_slope_name), rownames(mod_CI), value = TRUE)
   
-  # Extract and square to get variance CIs
   slope_CI_df <- data.frame(
     env = gsub("Std.Dev.|[|].*", "", target_rows), # Clean names
     slope_var = mod_CI[target_rows, "Estimate"]^2,
     LCL_slope_var = mod_CI[target_rows, "2.5 %"]^2,
     UCL_slope_var = mod_CI[target_rows, "97.5 %"]^2  )
   
-  # Get repeatability uncertainty
   rpt_sim <- matrix(NA, nrow = n_sim, ncol = length(V_slope_vec))
   
   for(i in seq_len(n_sim)) {
@@ -417,7 +368,6 @@ process_categorical_slopes <- function(model, levelX, n_sim) {
     }
   }
   
-  # Summarise
   rpt_summary <- data.frame(
     env = names(V_slope_vec),
     R2 = NA,
@@ -437,11 +387,11 @@ process_categorical_slopes <- function(model, levelX, n_sim) {
 
 
 process_habitat_data <- function(df, avail_ratio, min_recs_per_trip) {
-  
   require(lubridate)
   
+  set.seed(817)
+  
   df_clean <- df %>%
-    # Remove NAs and set distance to km; remove birds with too few data points (i.e. fewer than a day's worth of data)
     filter(!is.na(SST), !is.na(used), !is.na(bathy), !is.na(chlA), !is.na(phase)) %>%
     mutate(dist_col.km = dist_col / 1000,
            ID = ring,
@@ -452,8 +402,6 @@ process_habitat_data <- function(df, avail_ratio, min_recs_per_trip) {
            ID_season = paste(ID, season, sep = "_"),
            tripID = paste(ID, season, raw_trip, sep = "_")) %>%
     select(-c(index, raw_trip, sex)) %>%
-    
-    # Resample to maintain used:available ratio
     group_by(tripID, date_hourly) %>%
     group_modify(~ {
       used_pts <- .x %>% filter(used == 1)
@@ -464,37 +412,33 @@ process_habitat_data <- function(df, avail_ratio, min_recs_per_trip) {
         avail_pts <- avail_pts %>% slice_sample(n = target_avail)
         bind_rows(used_pts, avail_pts)
       } else {
-        tibble() # Drop hours with insufficient background points
+        tibble() 
       }
     }) %>%
     ungroup() %>%
-    
-    # Drop individuals with insufficient data
     group_by(tripID) %>%
     filter(n() >= min_recs_per_trip) %>% # Minimum points for a valid trip
     ungroup() %>%
-    
     group_by(ID) %>%
     filter(n_distinct(tripID) >= 2) %>% # MUST have at least 2 trips for repeatability
-    ungroup() %>%
-    
-    # Scale environmental variables 
-    mutate(
-      sst_scaled      = scale_2SD(SST),
-      bathy_scaled    = scale_2SD(bathy),
-      chl_scaled      = scale_2SD(chlA),
-      dist_col_scaled = scale_2SD(dist_col) )
-  
+    ungroup() 
   return(df_clean)
 }
+
+
+trip_blups_used <- function(data, env_vars) {
+  bind_rows(lapply(env_vars, function(env) {
+    mod <- lmer(as.formula(paste(env, "~ dist_col + phase + (1 | tripID)")), data = data)
+    broom.mixed::tidy(mod, effects = "ran_vals") %>% mutate(env = env)
+  }))
+}
+
 
 # * HERITABILITY FUNCTIONS * ----------------------------------------------
 
 extractVar <- function(model_draws, param_name) {
-  
   V_cos = model_draws[[paste0("sd_", param_name, "__cosb_Intercept")]]^2
   V_sin = model_draws[[paste0("sd_", param_name, "__sinb_Intercept")]]^2
-  
   V_out = V_cos + V_sin
 }
 
@@ -506,13 +450,12 @@ extractVar <- function(model_draws, param_name) {
 # priors_animal = priors_animal
 # output_path = "Data_outputs/bbal_birdis_"
 
+
 fit_habitat_heritability_model <- function(type, env_name, data, Amat, priors, output_path) {
-  
   resp <- paste0(env_name, "_", type)
   data[[resp]] <- as.numeric(scale(data[[resp]]))   # z-score, so the same prior is equally weak for every variable
   
-  # Construct the formula
-  formula_str <- paste0(resp, " ~ 1 + (1 | gr(animal, cov = Amat))")
+  formula_str <- paste0(resp, " ~ 1 + (1 | season) + (1 | ring_pe) + (1 | ring_season) + (1 | gr(animal, cov = Amat))")
   model_formula <- as.formula(formula_str)
   
   message("Fitting model for: ", env_name, "...")
@@ -525,13 +468,11 @@ fit_habitat_heritability_model <- function(type, env_name, data, Amat, priors, o
     chains = 4, cores = 4, iter = 8000, warmup = 4000,
     control = list(max_treedepth = 15, adapt_delta = 0.99))
   
-  # Save using the environment name in the filename
   label = ifelse(type == "estimate", "used", "pref")
-  saveRDS(model, file = paste0(output_path, "h2_", label, "_", tolower(env_name), ".rds"))
+  save(model, file = paste0(output_path, "h2_", label, "_", tolower(env_name), ".RData"))
   
   return(model)
 }
-
 
 
 
@@ -540,7 +481,6 @@ get_ancestors <- function(ids, pedigree) {
   new_ids <- ids
   
   repeat {
-    # Get dams and sires of current new_ids
     parents <- pedigree[pedigree$id %in% new_ids, c("dam", "sire")]
     parents <- unique(na.omit(unlist(parents)))
     
@@ -548,130 +488,99 @@ get_ancestors <- function(ids, pedigree) {
     parents <- setdiff(parents, all_ids)
     if (length(parents) == 0) break
     
-    # Add new parents to the list
     all_ids <- c(all_ids, parents)
     new_ids <- parents
   }
-  
   return(unique(all_ids))
 }
 
 
+
 get_h2 <- function(model) {
+  vc    <- VarCorr(model, summary = FALSE)
+  var_animal   <- as.numeric(vc$animal$sd[, 1])^2
+  var_ring_pe  <- as.numeric(vc$ring_pe$sd[, 1])^2
+  var_ring_season  <- as.numeric(vc$ring_season$sd[, 1])^2
+  var_season <- as.numeric(vc$season$sd[, 1])^2
+  var_resid   <- as.numeric(vc$residual__$sd[, 1])^2
+  var_total <- var_animal + var_ring_pe + var_ring_season + var_season + var_resid
   
-  v_animal <- VarCorr(model, summary = FALSE)$animal$sd[, 1]^2
-  v_r      <- VarCorr(model, summary = FALSE)$residual$sd[, 1]^2
-  v_animal / (v_animal + v_r)
-  
-  # v_animal <- (VarCorr(model, summary = FALSE)$animal$sd)^2
-  # v_pe <- (VarCorr(model, summary = FALSE)$ring_pe$sd)^2
-  # v_r <- (VarCorr(model, summary = FALSE)$residual$sd)^2
-  # 
-  # h2_est <- v_animal[, 1] / (v_animal[, 1] + v_pe[, 1] + v_r[, 1])
-  # 
-  # return(h2_est)
-  
+  data.frame(h2 = var_animal / var_total, prop_add = var_animal / (var_animal + var_ring_pe))
 }
 
+
+
+# prep_used_heritability_data <- function(ranef_data, pedigree_data) {
+#   ranef_data.wide <- ranef_data %>%
+#     filter(group == "tripID") %>%
+#     separate(level, into = c("ring", "season", "trip"), extra = "drop") %>%
+#     select(ring, season, trip, estimate, env) %>%
+#     pivot_wider(
+#       names_from = env,
+#       values_from = estimate,
+#       names_glue = "{env}_estimate") %>%
+#     mutate(ring_pe = ring, animal = ring)
+#   ped <- pedigree_data %>% mutate(across(c(id, dam, sire), as.character))
+#   Amat <- make_Amat(ranef_data.wide, ped)
+# 
+#   return(list(data = ranef_data.wide, Amat = Amat))
+# }
 
 prep_used_heritability_data <- function(ranef_data, pedigree_data) {
   
-  # Get one row per ring, with columns for each env estimate
-  if(ranef_data$species[1] == "WAAL" & ranef_data$colony[1] == "Bird Island") {
-    
-    ranef_data.wide <- ranef_data %>%
-      filter(group == "ID_season") %>%
-      separate(level, into = c("ring", "season")) %>%
-      select(ring, season, env, estimate) %>%
-      pivot_wider(id_cols = c(ring, season),
-                  names_from = env, values_from = estimate,
-                  names_glue = "{env}_estimate") %>%
-      mutate(animal = ring, ring_pe = ring)
-    
-  } else {
-  
-    ranef_data.wide <- ranef_data %>%
-      filter(group == "ID") %>%
-      transmute(ring = level, env, estimate) %>%
-      pivot_wider(names_from = env, values_from = estimate,
-                  names_glue = "{env}_estimate") %>%
-      mutate(animal = ring)
-  
-  }
+  ranef_data.wide <- ranef_data %>%
+    filter(group == "tripID") %>%
+    separate(level, into = c("ring", "season", "trip"), sep = "_", extra = "drop") %>%
+    select(ring, season, trip, env, estimate) %>%
+    pivot_wider(names_from = env, values_from = estimate,
+                names_glue = "{env}_estimate") %>%
+    mutate(animal = ring, ring_pe = ring,
+           ring_season = paste(ring, season, sep = "_"))
   
   ped  <- pedigree_data %>% mutate(across(c(id, dam, sire), as.character))
   Amat <- make_Amat(ranef_data.wide, ped)
-  list(data = ranef_data.wide, Amat = Amat)
   
-  # # Get one row per trip, with columns for each env estimate
-  # wide_data <- ranef_data %>%
-  #   filter(group == "tripID") %>%
-  #   separate(level, into = c("ring", "season", "trip"), extra = "drop") %>%
-  #   select(ring, season, trip, estimate, env) %>%
-  #   pivot_wider(
-  #     names_from = env, 
-  #     values_from = estimate,
-  #     names_glue = "{env}_estimate") %>%
-  #   mutate(ring_pe = ring, animal = ring)
-  # 
-  # # Clean Pedigree
-  # ped <- pedigree_data %>%
-  #   mutate(across(c(id, dam, sire), as.character))
-  # 
-  # # Create Amat
-  # Amat <- make_Amat(wide_data, ped)
-  # 
-  # return(list(data = wide_data, Amat = Amat))
+  list(data = ranef_data.wide, Amat = Amat)
 }
 
+
+
+# slope_data = bbal_birdis_habitat_slopes
+# pedigree_data =bbal_birdis_pedigree.df
 
 
 prep_slope_heritability_data <- function(slope_data, pedigree_data) {
   
-  wide_data <- slope_data %>%
-    pivot_wider(id_cols = ring, names_from = env, values_from = slope,
-                names_glue = "{env}_slope") %>%
-    mutate(animal = ring)
-  ped  <- pedigree_data %>% mutate(across(c(id, dam, sire), as.character))
-  list(data = wide_data, Amat = make_Amat(wide_data, ped))
+  wide <- slope_data %>%
+    select(ring, season, trip, env, slope) %>%
+    pivot_wider(names_from = env, values_from = slope, names_glue = "{env}_slope") %>%
+    mutate(animal = ring, ring_pe = ring,
+           ring_season = paste(ring, season, sep = "_"))
   
-  # wide_data <- slope_data %>%
-  #   pivot_wider(
-  #     names_from = env, 
-  #     values_from = slope,
-  #     names_glue = "{env}_slope") %>%
-  #   mutate(ring_pe = ring, animal = ring)
-  # 
-  # # Filter for Repeatability
-  # wide_data <- wide_data %>% 
-  #   group_by(ring) %>% 
-  #   filter(n_distinct(tripID) > 1) %>% 
-  #   ungroup()
-  # 
-  # # Clean Pedigree
-  # ped <- pedigree_data %>%
-  #   mutate(across(c(id, dam, sire), as.character))
-  # 
-  # # Create Amat
-  # Amat <- make_Amat(wide_data, ped)
-  # 
-  # return(list(data = wide_data, Amat = Amat))
+  ped  <- pedigree_data %>% mutate(across(c(id, dam, sire), as.character))
+  Amat <- make_Amat(wide, ped)
+  
+  list(data = wide, Amat = Amat)
 }
+
+# prep_slope_heritability_data <- function(slope_data, pedigree_data) {
+#   slope_data.wide <- slope_data %>%
+#     pivot_wider(id_cols = c(ring, season), names_from = env, values_from = slope,
+#                 names_glue = "{env}_slope") %>%
+#     mutate(ring_pe = ring, animal = ring)
+#   ped  <- pedigree_data %>% mutate(across(c(id, dam, sire), as.character))
+#   
+#   list(data = slope_data.wide, Amat = make_Amat(slope_data.wide, ped))
+# }
 
 
 
 prune_pedigree <- function(focal_data, pedigree_df) {
-  
   focal_data$ring <- as.character(focal_data$ring)
-  
-  # Extract IDs from model data and pedigree
   model_ids <- unique(focal_data$ring)
-  
-  # First prune pedigree
   ped_ids_needed <- get_ancestors(model_ids, pedigree_df)
   pedigree_pruned <- pedigree_df[pedigree_df$id %in% ped_ids_needed, ]
   
-  # Add missing IDs as founders
   missing_ids <- setdiff(model_ids, pedigree_pruned$id)
   if(length(missing_ids) > 0) {
     founders <- data.frame(id = missing_ids, dam = NA, sire = NA)
@@ -680,11 +589,8 @@ prune_pedigree <- function(focal_data, pedigree_df) {
     pedigree_extended <- pedigree_df
   }
   
-  # Prune again with extended pedigree
   ped_ids_needed <- get_ancestors(model_ids, pedigree_extended)
-  pedigree_pruned <- pedigree_extended[pedigree_extended$id %in% ped_ids_needed, ]
-  
-  return(pedigree_pruned)
+  pedigree_extended[pedigree_extended$id %in% ped_ids_needed, ]
 }
 
 
@@ -692,13 +598,9 @@ prune_pedigree <- function(focal_data, pedigree_df) {
 # pedigree_df = pedigree.df
 
 make_Amat <- function(focal_data, pedigree_df) {
-
   focal_data$ring <- as.character(focal_data$ring)
   model_ids <- unique(focal_data$ring)
-  
   ped <- pedigree_df[,c("id", "dam", "sire")]
-  
-  # Add missing IDs as founders
   missing_ids <- setdiff(model_ids, ped$id)
   
   if(length(missing_ids) > 0) {
@@ -706,39 +608,23 @@ make_Amat <- function(focal_data, pedigree_df) {
     ped <- rbind(ped, founders)
   } 
   
-  # Prune pedigree
   ped_ids_needed <- get_ancestors(model_ids, ped)
   ped <- ped[ped$id %in% ped_ids_needed, ]
-  
-  #intersect(unique(ped$dam), unique(ped$sire))
-  
-  # Build the additive genetic relationship matrix
   names(ped) <- c("animal", "dam", "sire")
   ped <- MasterBayes::orderPed(ped)
-  Amat <- as.matrix(nadiv::makeA(ped))
-
-  return(Amat)
+  as.matrix(nadiv::makeA(ped))
 }
 
 
 
-
-simulate_pheno <- function(ped, VA, VE) {
-  # Get relationship matrix A from the pedigree
-  A <- as.matrix(nadiv::makeA(ped))
-  A <- A / mean(diag(A))
-  
-  # Simulate additive genetic values
-  a <- mvrnorm(n = 1, mu = rep(0, nrow(A)), Sigma = VA * A)
-  
-  # Simulate environmental noise
-  e <- rnorm(nrow(A), mean = 0, sd = sqrt(VE))
-  
-  # Phenotype = genetic + environmental
-  pheno <- a + e
-  
-  data.frame(animal = ped$animal, trait_1 = pheno)
-}
+# simulate_pheno <- function(ped, VA, VE) {
+#   A <- as.matrix(nadiv::makeA(ped))
+#   A <- A / mean(diag(A))
+#   a <- mvrnorm(n = 1, mu = rep(0, nrow(A)), Sigma = VA * A)
+#   e <- rnorm(nrow(A), mean = 0, sd = sqrt(VE))
+#   pheno <- a + e
+#   data.frame(animal = ped$animal, trait_1 = pheno)
+# }
 
 
 
@@ -947,8 +833,7 @@ angle_diff <- function(b1, b2) {
 
 
 
-convert_to_spdf <- function(trip, projection) {
-  
+convert_to_spdf <- function(trip) {
   mytrip <- trip %>% ungroup() %>% select(c(longitude, latitude))
   coordinates(mytrip) <- ~longitude+latitude
   proj4string(mytrip) <- proj.dec

@@ -115,8 +115,6 @@ kable(summary.table, format = "html",
   kable_classic(font_size = 12)
 
 
-
-
 ```
 
 # Estimate repeatablity

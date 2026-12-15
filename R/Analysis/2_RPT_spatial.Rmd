@@ -48,6 +48,26 @@ invisible(lapply(packages, library, character.only = TRUE))
 col_between <- "#91c5f2"
 col_within <- "#0b3860"
 
+
+# Set weakly informative priors
+rpt_priors.bearings <- c(
+  prior(normal(0, 1), class = "Intercept", dpar = "mu"),      # mu intercept
+  prior(normal(0, 0.5), class = "b", dpar = "mu"),            # fixed effects
+  prior(exponential(1), class = "sd", dpar = "mu"),           # group-level SDs
+  prior(gamma(2, 0.01), class = "kappa")  # kappa intercept
+)
+
+h2_priors.bearings <- c(
+  prior(student_t(3, 0, 1), class = "Intercept", resp = "cosb"),
+  prior(student_t(3, -0.5, 1), class = "Intercept", resp = "sinb"),
+  prior(student_t(3, 0, 0.8), class = "sd", group = "ring", resp = "cosb"),
+  prior(student_t(3, 0, 0.8), class = "sd", group = "animal", resp = "cosb"),
+  prior(student_t(3, 0, 0.8), class = "sd", group = "ring", resp = "sinb"),
+  prior(student_t(3, 0, 0.8), class = "sd", group = "animal", resp = "sinb"),
+  prior(student_t(3, 0, 0.8), class = "sigma", resp = "cosb"),
+  prior(student_t(3, 0, 0.8), class = "sigma", resp = "sinb")
+)
+
 ```
 
 ## Bearings
@@ -63,6 +83,9 @@ spec_col <- c("bbal_birdis", "bbal_ker", "waal_birdis", "waal_cro")
 ker_coords <- data.frame(longitude = 70.2333, latitude = -49.6833)
 bi_coords <- data.frame(longitude = -38.05, latitude = -54.00)
 cro_coords <- data.frame(longitude = 51.706972, latitude = -46.358639)
+
+# List for summarised GPS file
+gps_list <- list()
 
 # Make list to collect bearings data
 trip_bearings.list <- list()
@@ -84,8 +107,7 @@ for (i in 1:length(spec_col)) {
     mutate(ID = paste0(ring, "_", season, "_", boutID),
            season = ifelse(as.numeric(format(as.Date(datetime), "%m")) < 9,
                            as.numeric(format(as.Date(datetime), "%Y")),
-                           as.numeric(format(as.Date(datetime), "%Y")) + 1 )) %>%
-    filter(loc == "trip")
+                           as.numeric(format(as.Date(datetime), "%Y")) + 1 )) 
   
   ## Correct issues with breeding phase
   trips_to_fix <- my_gps %>%
@@ -98,9 +120,14 @@ for (i in 1:length(spec_col)) {
 
   ## Remove colony periods & any very short trips
   my_gps %<>% filter(loc == "trip")
-  my_gps %<>% group_by(tripID) %>% mutate(n_locs = n()) %>% filter(n_locs > 6) %>% select(-n_locs) %>% ungroup()
+  my_gps %<>% group_by(tripID) %>% mutate(n_locs = n()) %>% filter(n_locs > 20) %>% select(-n_locs) %>% ungroup()
   
-  # Calculate average bearing from colony ------------
+  my_gps %<>% mutate(species = strsplit(spec_col[i], "_")[[1]][1],
+                     colony = strsplit(spec_col[i], "_")[[1]][2])
+  
+  gps_list[[i]] <- my_gps
+  
+  # Calculate average bearing from colony ----
    
   trip_bearings <- my_gps %>% 
      group_by(ID) %>%
@@ -110,15 +137,13 @@ for (i in 1:length(spec_col)) {
                 p1 = matrix(c(col_coords$longitude, col_coords$latitude), ncol = 2, byrow = TRUE),
                 p2 = matrix(c(longitude, latitude), ncol = 2)),
     ## Mean bearing across the whole trip
-            bearing_avg = median.circular(circular(bearing_col, units = "degrees", template = "geographics"), na.rm = T),
-            species = strsplit(spec_col[i], "_")[[1]][1],
-            colony = strsplit(spec_col[i], "_")[[1]][2]) %>%
-    ungroup()
+            bearing_avg = median.circular(circular(bearing_col, units = "degrees", template = "geographics"), na.rm = T)) %>%
+     ungroup()
   
   # Isolate bearing per trip & calculate inter-trip distance
   trip_bearings %<>%
     mutate(boutID = paste0(season, "_", boutID)) %>%
-    select(c(ID, ring, season, phase, boutID, bearing_avg, datetime)) %>%
+    select(c(ID, ring, season, phase, boutID, bearing_avg, datetime, species, colony)) %>%
     group_by(ring,season, boutID) %>%
     slice(1) %>%
     group_by(ring, season) %>%
@@ -126,16 +151,26 @@ for (i in 1:length(spec_col)) {
     ungroup() %>%
     select(c(ring, season, phase, boutID, bearing_avg, time_since_first)) %>%
     distinct()
-  
-  trip_bearings$species <- strsplit(spec_col[i], "_")[[1]][1]
-  trip_bearings$colony <- strsplit(spec_col[i], "_")[[1]][2]
-  
+
   trip_bearings.list[[i]] <- trip_bearings
 
 }
 
 bearings.df <- do.call("rbind", trip_bearings.list)
 save(bearings.df, file = "Data/Processed/bearings_data.RData")
+
+all_gps.df <- do.call("rbind", gps_list) %>%
+  arrange(ID, datetime) %>%
+  group_by(ID) %>%
+  summarise(ring = first(ring),
+            season = first(season),
+            species = first(species),
+            colony = first(colony),
+            start_date = first(datetime),
+            end_date = last(datetime),
+            .groups = "drop")
+
+save(all_gps.df, file = "Data/Processed/summarised_gps_trips.RData")
 
 ```
 
@@ -161,12 +196,10 @@ ggplot(bearings.df, aes(x = bearing_360)) +
                      breaks = breaks, #c(0, 90, 180, 270), # breaks,
                      labels = paste0(breaks, "\u00B0")) +#c("N", "E", "S", "W")) + # paste0(breaks, "\u00B0")) +
   labs(y = "Frequency") +
-  #facet_grid(spec_col ~ ., scales="free") +
   ggh4x::facet_grid2(. ~ spec_col, scales = "free_y", independent = "y") +
   theme_minimal() +
   theme(plot.title = element_text(size = 12, hjust = 0.5),
         axis.ticks.y = element_line(color = "black"))
-
 
 ```
 
@@ -196,14 +229,6 @@ bearings.df$bearing_rad <- pmin(pmax(bearings.df$bearing_rad, -pi + eps), pi - e
 # Add parameters for model - ring season, time since first
 bearings.df %<>% mutate(ring_season = paste0(ring, "_", season))
 
-## Define some weakly informative priors
-bearing_priors <- c(
-  prior(normal(0, 1), class = "Intercept", dpar = "mu"),      # mu intercept
-  prior(normal(0, 0.5), class = "b", dpar = "mu"),            # fixed effects
-  prior(exponential(1), class = "sd", dpar = "mu"),           # group-level SDs
-  prior(gamma(2, 0.01), class = "kappa")  # kappa intercept
-)
-
 spec_cols <- unique(bearings.df$spec_col)
 
 bearing_posteriors.list <- list()
@@ -225,7 +250,7 @@ for (i in 1:length(spec_cols)) {
     formula = bearing_formula,
     family  = von_mises(),  
     data    = my_df,
-    prior   = bearing_priors,
+    prior   = rpt_priors.bearings,
     chains = 4, cores = 4, iter = 8000, warmup = 4000,
     control = list(max_treedepth = 15, adapt_delta = 0.99) )
 
@@ -267,18 +292,6 @@ bearings.df %<>%
   ungroup() %>%
   select(-c(trip1, trip2))
 
-## Set weakly informative priors
-bearing_priors <- c(
-  prior(student_t(3, 0, 1), class = "Intercept", resp = "cosb"),
-  prior(student_t(3, -0.5, 1), class = "Intercept", resp = "sinb"),
-  prior(student_t(3, 0, 0.8), class = "sd", group = "ring", resp = "cosb"),
-  prior(student_t(3, 0, 0.8), class = "sd", group = "animal", resp = "cosb"),
-  prior(student_t(3, 0, 0.8), class = "sd", group = "ring", resp = "sinb"),
-  prior(student_t(3, 0, 0.8), class = "sd", group = "animal", resp = "sinb"),
-  prior(student_t(3, 0, 0.8), class = "sigma", resp = "cosb"),
-  prior(student_t(3, 0, 0.8), class = "sigma", resp = "sinb")
-)
-
 # Loop through species and colonies
 spec_col <- c("bbal_birdis", "waal_birdis", "waal_cro")
 posteriors = list()
@@ -297,7 +310,7 @@ for (i in 1:length(spec_col)) {
   focal.bearings$sin_b <- sin(focal.bearings$bearing_rad)
   
   ## Restrict to birds with > 1 trip
-  focal.bearings %<>% group_by(ring) %>% mutate(n_trips = n_distinct(tripID)) %>% filter(n_trips > 1) %>% select(-n_trips)
+  focal.bearings %<>% group_by(ring) %>% mutate(n_trips = n_distinct(tripID)) %>% filter(n_trips > 1) %>% select(-n_trips) %>% ungroup()
   
   # Build the pedigree ====
   
@@ -315,20 +328,15 @@ for (i in 1:length(spec_col)) {
 
   brm_bearing_heritability <- brm(
     formula = mv_formula,
-    prior = bearing_priors,
+    prior = h2_priors.bearings,
     data = focal.bearings,
     data2 = list(Amat = Amat),
     family = gaussian(),
     chains = 4, cores = 4, iter = 8000, warmup = 4000,
     control = list(max_treedepth = 15, adapt_delta = 0.99))
 
-  #plot(brm_bearing_heritability)  
   save(brm_bearing_heritability, file = paste0("Outputs/Models/", spec_col[i], "_bearing_heritability.RData"))
  
-  my_species <- strsplit(spec_col[i], "_")[[1]][1]
-  my_colony <- strsplit(spec_col[i], "_")[[1]][2]
-  load(paste0("Outputs/Models/", spec_col[i], "_bearing_heritability.RData"))
-  
   # Calculate h2 ====
   draws <- as_draws_df(brm_bearing_heritability)
   
@@ -354,12 +362,12 @@ for (i in 1:length(spec_col)) {
   
 }
 
-posteriors_all <- do_call("rbind", posteriors)
+posteriors_all <- do.call("rbind", posteriors)
 
 posteriors_all %<>%
   mutate(spec_col = case_when(
-      species == "bbal" ~ "BBAL Bird Island",
-      species == "waal" & colony == "birdis" ~ "WAAL Bird Island",
+      my_species == "bbal" ~ "BBAL Bird Island",
+      my_species == "waal" & my_colony == "birdis" ~ "WAAL Bird Island",
       TRUE ~ "WAAL Crozet"),
       spec_col = factor(spec_col, levels = rev(unique(spec_col))))
 
@@ -398,9 +406,6 @@ for (i in 1:length(spec_col)) {
   my_gps %<>% filter(loc == "trip")
   my_gps %<>% group_by(tripID) %>% mutate(n_locs = n(), max_dist = max(dist_col)/1000) %>% 
     filter(n_locs > 20 & max_dist > 65) %>% select(-c(n_locs, max_dist)) %>% ungroup()
-  
-  ## Remove birds with only one trip
-  # my_gps %<>% group_by(ring) %>% mutate(n_trips = n_distinct(tripID)) %>% filter(n_trips > 1) %>% select(-n_trips) %>% ungroup()
   
   ## Correct issues with breeding phase
   trips_to_fix <- my_gps %>%
@@ -700,7 +705,7 @@ for (i in seq_along(spec_col)) {
   n <- nrow(ba.df)
   ba.df$ba_val <- (ba.df$ba_val * (n - 1) + 0.5) / n
   
-  ## Remove within ind, within season component for WAAL Bird IS
+  ## Remove within ind, across season component for WAAL Bird IS
   if(i == 3) { 
     ba.df %<>% filter(!(comp_ind == "within_ring" & comp_season == "between_season"))
     ba.df <- droplevels(ba.df)
@@ -709,20 +714,23 @@ for (i in seq_along(spec_col)) {
         m1 <- betareg(ba_val ~ comp_ind * comp_season + inter_obs_dist, data = ba.df)
     }
  
-  ## Diagnostics
-  # plot(m1, resid(., scaled=TRUE) ~ fitted(.), abline = 0)
-  # qqnorm(resid(m1))
-  # qqline(resid(m1))
-  # hist(resid(m1), breaks = 50, main = "Histogram of residuals")
-
   ## Extract outputs
-  m1_em <- data.frame(emmeans(m1, ~comp_ind*comp_season, pbkrtest.limit = 7000)) %>%
-    mutate(species = species, colony = colony,
-           comp_ind = factor(comp_ind, levels = c("within_ring", "between_ring"))) %>%
-    relocate(c(species, colony), .before = comp_ind) %>%
-    arrange(comp_ind)
   
-  m1_em.comp_ind <- data.frame(emmeans(m1, ~comp_ind, pbkrtest.limit = 7000)) %>%
+  if (i == 3) {
+      m1_em.int <- data.frame(emmeans(m1, ~ comp_ind + comp_season, pbkrtest.limit = 7000)) %>%
+        mutate(species = species, colony = colony,
+               comp_ind = factor(comp_ind, levels = c("within_ring", "between_ring"))) %>%
+        relocate(c(species, colony), .before = comp_ind) %>%
+        arrange(comp_ind)
+    } else {
+      m1_em.int <- data.frame(emmeans(m1, ~ comp_ind * comp_season, pbkrtest.limit = 7000)) %>%
+        mutate(species = species, colony = colony,
+               comp_ind = factor(comp_ind, levels = c("within_ring", "between_ring"))) %>%
+        relocate(c(species, colony), .before = comp_ind) %>%
+        arrange(comp_ind)
+    }
+  
+   m1_em.comp_ind <- data.frame(emmeans(m1, ~comp_ind, pbkrtest.limit = 7000)) %>%
     mutate(species = species, colony = colony,
            comp_ind = factor(comp_ind, levels = c("within_ring", "between_ring")),
            comp_season = NA) %>%
